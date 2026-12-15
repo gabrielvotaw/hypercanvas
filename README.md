@@ -1,0 +1,88 @@
+# Tackboard
+
+A simple infinite canvas for notes, images and feedback. Each board is a private link. Open it and
+you're in: no accounts, no installs. Everyone on a board sees changes as they happen, and coding
+agents can work on it too.
+
+## Run it
+
+Needs Node 20 or newer. There is nothing to install and no build step.
+
+```sh
+npm start
+```
+
+It prints a **start link**. Open it once in a browser to make boards there. On Windows you can
+double-click `start.cmd` instead. Run this way, only your own computer can open the boards.
+
+## Host it
+
+Use any host that can run a Node app or a Docker image **and keeps its files between restarts**.
+Serverless hosts like Vercel or Netlify won't work, because boards are files on disk.
+
+| Setting | What it does |
+|---|---|
+| `PORT` | Port to listen on. Most hosts set it. Setting it also opens the site to visitors |
+| `TACKBOARD_DATA` | Folder for the boards. Point it at the host's permanent disk. Default: `data` |
+| `TACKBOARD_KEY` | Your own secret for the start link, `/start/<key>`. Without it, one is made and printed |
+
+Serve it over HTTPS, which most hosts do for you. Run one copy at a time: two can't share a folder.
+
+## Who can do what
+
+- **Anyone with a board's link can see and edit it.** The links can't be guessed, and search engines are told to stay out.
+- **Only someone with the start link can make boards,** so strangers can't fill your disk.
+- **If a link gets out,** stop the server and rename the board's folder in `data` to 22 new random letters and
+  numbers. The old link stops working.
+- **If someone wrecks a board,** stop the server and copy a file from the board's `snapshots` folder over its
+  `board.json`. There is one for every hour the board was changed.
+
+Images can be up to 25 MB each, and 500 MB per board. Back up the `data` folder: it holds everything.
+
+## Use
+
+| | |
+|---|---|
+| Add images, GIFs or videos | Drop or paste them, or press `I`. Videos loop without sound |
+| Add a link or text | Paste it |
+| Note, heading, arrow, draw | `N`, `T`, `A`, `D` |
+| Circle what you like | `O`, then drag around it. Around a detail, the circle stays as a drawing |
+| Like, cross out, lock in | Select it and press `L`, `X` or `K` |
+| Pin a comment | `C`, then click the spot. Resolved comments fold into a badge like `1 ✓` |
+| Select, move around | `V`, `H`, or hold space and drag |
+| Edit | Double-click, or `Enter` |
+| Straighten an arrow | Click it, then **Make straight** |
+| Undo, redo, duplicate | `Cmd/Ctrl` + `Z`, `Shift` + `Z`, `D` |
+| Show everything, show selection | `Shift` + `1`, `Shift` + `2` |
+
+Notes from people are mint and handwritten. Notes from agents are lavender, and what they add has a ✦.
+Locked items can't be moved, edited or deleted until someone unlocks them.
+
+If two people change the same item at once, both changes are kept. If they rewrite the same words, the
+other version is kept as a note beside it.
+
+## Agents
+
+Press **Connect an agent** and paste what it copies into any agent that can run `curl`.
+The link tells it how to read the board, answer your marks and watch for new ones. It sees the questions you
+ask, the comments you pin, and what you like, cross out or lock in.
+
+Select a note and press **Ask an agent** to tag it "Waiting for agent". Those notes are the open marks
+counted in the top left. Click the count to jump through them.
+
+## Code
+
+| | |
+|---|---|
+| `server.js` | Starts the site |
+| `src/server.js` | Pages, live updates and uploads |
+| `src/boards.js` | Keeps the boards on disk |
+| `src/agent.js` | The plain text version of a board, for agents |
+| `src/layout.js` | Finds free spots for what agents add |
+| `src/images.js` | Checks and measures images and videos |
+| `public/app.js` | The canvas |
+| `public/geometry.js` | The shapes of arrows and drawings |
+| `public/home.js` | The home page |
+
+`npm test` runs the tests. The handwriting is [Shantell Sans](https://github.com/arrowtype/shantell-sans),
+under the SIL Open Font License.
