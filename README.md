@@ -1,6 +1,6 @@
 # Tackboard
 
-A simple infinite canvas for notes, images and feedback. Each board is a private link. Open it and
+A simple infinite canvas for notes, images, sounds and feedback. Each board is a private link. Open it and
 you're in: no accounts, no installs. Everyone on a board sees changes as they happen, and coding
 agents can work on it too.
 
@@ -37,13 +37,14 @@ Serve it over HTTPS, which most hosts do for you. Run one copy at a time: two ca
 - **If someone wrecks a board,** stop the server and copy a file from the board's `snapshots` folder over its
   `board.json`. There is one for every hour the board was changed.
 
-Images can be up to 25 MB each, and 500 MB per board. Back up the `data` folder: it holds everything.
+Images, videos and sounds can be up to 25 MB each, and 500 MB per board. Back up the `data` folder: it holds everything.
 
 ## Use
 
 | | |
 |---|---|
-| Add images, GIFs or videos | Drop or paste them, or press `I`. Videos loop without sound |
+| Add images, GIFs or videos | Drop or paste them, or press `I`. Videos loop quietly: hover and click 🔈 for sound |
+| Add sounds | Drop MP3, M4A, WAV, OGG or FLAC files. Click the waveform to jump around |
 | Add a link or text | Paste it |
 | Note, heading, arrow, draw | `N`, `T`, `A`, `D` |
 | Circle what you like | `O`, then drag around it. Around a detail, the circle stays as a drawing |
@@ -56,7 +57,8 @@ Images can be up to 25 MB each, and 500 MB per board. Back up the `data` folder:
 | Show everything, show selection | `Shift` + `1`, `Shift` + `2` |
 
 Notes from people are mint and handwritten. Notes from agents are lavender, and what they add has a ✦.
-Locked items can't be moved, edited or deleted until someone unlocks them.
+Locked items can't be moved, edited or deleted until someone unlocks them. Sound only plays for the person who
+pressed play, and one thing plays at a time.
 
 If two people change the same item at once, both changes are kept. If they rewrite the same words, the
 other version is kept as a note beside it.
@@ -79,7 +81,7 @@ counted in the top left. Click the count to jump through them.
 | `src/boards.js` | Keeps the boards on disk |
 | `src/agent.js` | The plain text version of a board, for agents |
 | `src/layout.js` | Finds free spots for what agents add |
-| `src/images.js` | Checks and measures images and videos |
+| `src/images.js` | Checks and measures images, videos and sounds |
 | `public/app.js` | The canvas |
 | `public/geometry.js` | The shapes of arrows and drawings |
 | `public/home.js` | The home page |

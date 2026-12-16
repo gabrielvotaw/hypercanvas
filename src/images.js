@@ -3,9 +3,13 @@ import { createHash } from 'node:crypto';
 export const MIME = {
   png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
   svg: 'image/svg+xml', mp4: 'video/mp4', webm: 'video/webm',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', weba: 'audio/webm',
 };
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
-export const ASSET_NAME = /^[a-f0-9]{20}\.(png|jpg|gif|webp|avif|svg|mp4|webm)$/;
+export const ASSET_NAME = /^[a-f0-9]{20}\.(png|jpg|gif|webp|avif|svg|mp4|webm|mp3|m4a|wav|ogg|flac|weba)$/;
+export const SUPPORTED = 'PNG, JPG, GIF, WebP, AVIF, SVG, MP4, WebM, MP3, M4A, WAV, OGG or FLAC';
+/** Sound files are shown as a player instead of a picture. */
+export const isSound = (name) => /\.(mp3|m4a|wav|ogg|flac|weba)$/.test(name ?? '');
 
 /** Work out the type from the bytes, so a wrong extension can't cause trouble. */
 export function sniff(buf) {
@@ -14,8 +18,16 @@ export function sniff(buf) {
   if (buf[0] === 0xff && buf[1] === 0xd8) return 'jpg';
   if (ascii(0, 3) === 'GIF') return 'gif';
   if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'webp';
-  if (ascii(4, 8) === 'ftyp') return /avi[fs]/.test(ascii(8, 32)) ? 'avif' : 'mp4';
-  if (buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3) return 'webm';
+  if (ascii(4, 8) === 'ftyp') {
+    if (/avi[fs]/.test(ascii(8, 32))) return 'avif';
+    const tracks = handlers(buf);
+    return /^M4[AB] /.test(ascii(8, 12)) || (tracks.has('soun') && !tracks.has('vide')) ? 'm4a' : 'mp4';
+  }
+  if (buf.length > 4 && buf.readUInt32BE(0) === 0x1a45dfa3) { const tracks = webmTracks(buf); return tracks.has(2) && !tracks.has(1) ? 'weba' : 'webm'; }
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'wav';
+  if (ascii(0, 4) === 'OggS') return 'ogg';
+  if (ascii(0, 4) === 'fLaC') return 'flac';
+  if (ascii(0, 3) === 'ID3' || mp3Frame(buf)) return 'mp3';
   if (/<svg[\s>]/i.test(buf.toString('utf8', 0, 4096))) return 'svg';
   return null;
 }
@@ -83,6 +95,27 @@ function mp4Size(buf) {
     if (w > 0 && h > 0) return turned ? { w: h, h: w } : { w, h };
   }
   return null;
+}
+
+// An MP3 without tags starts with a frame: 11 bits set, then a known layer, rate and sample rate.
+// FF FE is left out: it starts most UTF-16 text.
+function mp3Frame(buf) {
+  return buf.length > 4 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0 && buf[1] < 0xfe && (buf[1] & 0x18) !== 0x08
+    && (buf[1] & 0x06) !== 0 && (buf[2] & 0xf0) !== 0xf0 && (buf[2] & 0x0c) !== 0x0c;
+}
+
+// Each MP4 track says what it holds: 'vide' for pictures, 'soun' for sound.
+function handlers(buf) {
+  const kinds = new Set();
+  for (let at = buf.indexOf('hdlr'); at > 0 && at + 16 <= buf.length; at = buf.indexOf('hdlr', at + 4)) kinds.add(buf.toString('latin1', at + 12, at + 16));
+  return kinds;
+}
+
+// TrackType (0x83) is 1 for video and 2 for audio. Tracks are listed before the first frame.
+function webmTracks(buf) {
+  const kinds = new Set(), end = Math.min(buf.length - 2, 65536);
+  for (let i = buf.indexOf(0x83); i >= 0 && i < end; i = buf.indexOf(0x83, i + 1)) if (buf[i + 1] === 0x81) kinds.add(buf[i + 2]);
+  return kinds;
 }
 
 // PixelWidth (0xB0) is followed by PixelHeight (0xBA), both two bytes long.

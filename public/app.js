@@ -119,7 +119,11 @@ function render() {
   stacking = new Map(visible.sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((i, n) => [i.id, n + 1]));
   resolved.clear();
   for (const i of items.values()) if (i.type === 'pin' && i.on && !i.open) resolved.set(i.on, (resolved.get(i.on) ?? 0) + 1);
-  for (const [id, el] of els) if (!items.has(id)) { const v = el.querySelector('video'); if (v) onScreen.unobserve(v); el.remove(); els.delete(id); }
+  for (const [id, el] of els) if (!items.has(id)) {
+    const v = el.querySelector('video'); if (v) onScreen.unobserve(v);
+    el.querySelector('audio')?.pause();
+    el.remove(); els.delete(id);
+  }
   for (const item of items.values()) {
     let el = els.get(item.id);
     if (!el) { el = build(item); els.set(item.id, el); }
@@ -157,7 +161,8 @@ function reposition(ids) {
   drawMap();
 }
 
-// Videos loop silently like GIFs, but only while they can be seen.
+// Videos loop silently like GIFs, but only while they can be seen. Their sound is
+// one click away, and is only for this person: nobody else hears it.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const onScreen = new IntersectionObserver((seen) => {
   for (const { target, isIntersecting } of seen) {
@@ -191,10 +196,11 @@ function build(item) {
     const video = /\.(mp4|webm)$/.test(item.asset);
     const media = tag(video ? 'video' : 'img', '', frame);
     media.src = `${base}/assets/${item.asset}`;
-    if (video) { media.loop = media.muted = media.playsInline = true; media.preload = 'metadata'; onScreen.observe(media); } else { media.draggable = false; media.decoding = 'async'; }
+    if (video) { media.loop = media.muted = media.playsInline = true; media.preload = 'metadata'; onScreen.observe(media); soundButton(frame, media); } else { media.draggable = false; media.decoding = 'async'; }
   }
-  const words = tag('div', 'words', el);
-  words.dataset.hint = { image: 'Add a caption', link: '', note: 'Write something', heading: 'Heading' }[item.type];
+  if (item.type === 'audio') buildPlayer(el, item);
+  const words = el.querySelector('.words') ?? tag('div', 'words', el);
+  words.dataset.hint = { image: 'Add a caption', audio: 'Add a title', link: '', note: 'Write something', heading: 'Heading' }[item.type];
   if (item.type === 'link') tag('div', 'url', el);
   if (item.type === 'note') { const foot = tag('div', 'foot', el); tag('span', 'by', foot); tag('span', 'waiting', foot).textContent = 'Waiting for agent'; }
   tag('div', 'mark', frame);
@@ -255,6 +261,120 @@ function paintPin(el, item, sel) {
   el.querySelector('.by').textContent = item.by ?? '';
   el.querySelector('.resolve').textContent = item.open ? 'Resolve' : 'Reopen';
 }
+
+// ---------------------------------------------------------------- sound
+
+const ICON = {
+  play: '<svg class="start" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 001.2.7l10.6-6.8a.8.8 0 000-1.4L9.2 4.5a.8.8 0 00-1.2.7z"/></svg>'
+    + '<svg class="stop" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>',
+  sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.5h3.5L11.5 5.5v13L7 14.5H3.5z"/>'
+    + '<path class="muted" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/><path class="loud" d="M15 9a4.2 4.2 0 010 6M17.8 6.3a8 8 0 010 11.4"/></svg>',
+};
+const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '–:––');
+
+/** One thing makes sound at a time: starting one quiets the others. */
+function hush(except) {
+  for (const m of layer.querySelectorAll('audio, video')) {
+    if (m === except) continue;
+    if (m.tagName === 'AUDIO') m.pause(); else m.muted = true;
+  }
+}
+
+function soundButton(frame, video) {
+  const b = tag('button', 'sound', frame);
+  b.innerHTML = ICON.sound;
+  const show = () => {
+    b.classList.toggle('on', !video.muted);
+    b.title = video.muted ? 'Turn sound on' : 'Turn sound off';
+    b.setAttribute('aria-label', b.title);
+  };
+  b.onclick = () => {
+    video.muted = !video.muted;
+    if (!video.muted && video.paused) video.play().catch(() => {});
+  };
+  video.addEventListener('volumechange', () => { if (!video.muted) hush(video); show(); }); // its own controls can unmute it too
+  // Most short clips have no sound at all. Hide the button once the browser can tell.
+  const check = () => {
+    const none = video.audioTracks ? !video.audioTracks.length
+      : 'mozHasAudio' in video ? !video.mozHasAudio
+        : 'webkitAudioDecodedByteCount' in video && video.currentTime > .6 ? !video.webkitAudioDecodedByteCount : null;
+    if (none === null) return;
+    b.hidden = none;
+    video.removeEventListener('timeupdate', check);
+  };
+  video.addEventListener('timeupdate', check);
+  show();
+}
+
+// Waveforms are worked out here from the sound itself, once per file, only for what is in view.
+const waves = new Map();
+function waveOf(url) {
+  if (!waves.has(url)) waves.set(url, (async () => {
+    const data = await (await fetch(url)).arrayBuffer();
+    const pcm = (await new OfflineAudioContext(1, 1, 8000).decodeAudioData(data)).getChannelData(0);
+    const bars = 72, size = Math.max(1, Math.floor(pcm.length / bars)), peaks = [];
+    for (let n = 0; n < bars; n++) {
+      let sum = 0;
+      for (let i = n * size; i < Math.min(pcm.length, (n + 1) * size); i++) sum += pcm[i] * pcm[i];
+      peaks.push(Math.sqrt(sum / size));
+    }
+    const top = Math.max(...peaks) || 1;
+    return peaks.map((p) => Math.sqrt(p / top));
+  })().catch(() => null));
+  return waves.get(url);
+}
+const wavePath = (peaks) => peaks.map((p, n) => { const h = Math.max(4, p * 92); return `M${n * 3},${50 - h / 2}h1.8v${h}h-1.8z`; }).join('');
+const inView = new IntersectionObserver((seen) => {
+  for (const { target, isIntersecting } of seen) if (isIntersecting) { inView.unobserve(target); target.drawWave(); }
+});
+
+function buildPlayer(el, item) {
+  const player = tag('div', 'player', el), url = `${base}/assets/${item.asset}`;
+  const audio = tag('audio', '', player);
+  audio.src = url; audio.preload = 'metadata';
+  const play = tag('button', 'play', player);
+  play.innerHTML = ICON.play;
+  play.setAttribute('aria-label', 'Play');
+  const track = tag('div', 'track', player);
+  tag('div', 'words', track);
+  const seek = tag('div', 'seek', track);
+  seek.innerHTML = '<svg viewBox="0 0 216 100" preserveAspectRatio="none" aria-hidden="true"><path/></svg>'.repeat(2);
+  const [wave, done] = seek.querySelectorAll('svg');
+  done.classList.add('done');
+  const time = tag('div', 'time', track), now = tag('span', '', time), total = tag('span', '', time);
+  const draw = (peaks) => { const d = wavePath(peaks); for (const svg of [wave, done]) svg.firstChild.setAttribute('d', d); };
+  draw(Array(72).fill(0));
+
+  const show = () => {
+    seek.style.setProperty('--played', audio.duration ? audio.currentTime / audio.duration : 0);
+    now.textContent = clock(audio.currentTime);
+    total.textContent = clock(audio.duration);
+  };
+  const tick = () => { show(); if (!audio.paused) requestAnimationFrame(tick); };
+  play.onclick = () => (audio.paused ? audio.play().catch(() => toast("This sound can't be played in this browser.")) : audio.pause());
+  audio.onplay = () => { hush(audio); player.classList.add('playing'); play.setAttribute('aria-label', 'Pause'); tick(); };
+  audio.onpause = () => { player.classList.remove('playing'); play.setAttribute('aria-label', 'Play'); show(); };
+  audio.ondurationchange = audio.ontimeupdate = show;
+  audio.onerror = () => { total.textContent = "Can't play this here"; };
+
+  // Click or drag along the waveform to jump.
+  const jump = (e) => {
+    const r = seek.getBoundingClientRect();
+    if (audio.duration) audio.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * audio.duration;
+    show();
+  };
+  seek.onpointerdown = (e) => { if (tool !== 'select' || e.button !== 0 || space) return; seek.setPointerCapture(e.pointerId); jump(e); };
+  seek.onpointermove = (e) => { if (seek.hasPointerCapture(e.pointerId)) jump(e); };
+
+  // Long recordings would take a lot of memory to measure, so they get a plain line.
+  player.drawWave = () => {
+    const go = () => { if (audio.duration < 20 * 60) waveOf(url).then((peaks) => peaks && draw(peaks)); };
+    if (audio.readyState) go(); else audio.addEventListener('loadedmetadata', go, { once: true });
+  };
+  inView.observe(player);
+  show();
+}
+
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 
 function rect(id) {
@@ -375,7 +495,7 @@ const TOOLS = [
   ['note', 'Note', 'N', 'M4 4h16v11l-5 5H4zM15 20v-5h5'],
   ['heading', 'Heading', 'T', 'M5 6V4h14v2M12 4v16M9 20h6'],
   ['arrow', 'Arrow', 'A', 'M5 19L19 5M10 5h9v9'],
-  ['image', 'Image or video', 'I', 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01'],
+  ['image', 'Image, video or sound', 'I', 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01'],
 ];
 for (const [id, label, key, d] of TOOLS) {
   const b = tag('button', '', $('#tools'));
@@ -399,7 +519,8 @@ let space = false;
 const idAt = (e) => e.target.closest?.('[data-id]')?.dataset.id;
 
 board.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button')) return; // resolve, delete and badges are real buttons
+  if (e.target.closest('button')) return; // resolve, delete, badges and players are real buttons
+  if (tool === 'select' && !space && e.target.closest('.seek')) return; // the waveform jumps through the sound
   const id = idAt(e);
   if (editing && id === editing) return;
   stopEditing();
@@ -514,6 +635,7 @@ board.addEventListener('pointermove', (e) => {
 function resized(g, dx) {
   const b = g.before, f = Math.max(.05, (g.size.w + dx) / g.size.w);
   if (b.type === 'heading') return { size: Math.round(Math.min(600, Math.max(12, (b.size ?? 40) * f))) };
+  if (b.type === 'audio') return { w: Math.max(220, Math.round(b.w + dx)) };
   if (b.type === 'image') { const w = Math.max(40, Math.round(b.w * f)); return { w, h: Math.max(1, Math.round(b.h * w / b.w)) }; }
   return { w: Math.max(140, Math.round(b.w + dx)) };
 }
@@ -532,7 +654,7 @@ function circled(a, b) {
   add({ type: 'draw', x: round(cx - rx), y: round(cy - ry), w: round(rx * 2), h: round(ry * 2), points: points.join(' ') }, { select: false });
 }
 
-const canMark = (i) => i && (i.type === 'image' || i.type === 'note' || i.type === 'link');
+const canMark = (i) => i && ['image', 'audio', 'note', 'link'].includes(i.type);
 /** like, no (crossed out) or lock. Agents see it as new feedback until they have handled it. */
 function mark(ids, kind, { toggle = true } = {}) {
   const list = [...ids].map((id) => items.get(id)).filter(canMark);
@@ -609,7 +731,9 @@ board.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); c
 board.addEventListener('dblclick', (e) => {
   if (tool !== 'select') return;
   // Pointer capture makes the board the event's target, so look under the cursor.
-  const id = idAt({ target: document.elementFromPoint(e.clientX, e.clientY) });
+  const target = document.elementFromPoint(e.clientX, e.clientY);
+  if (target?.closest('button, .seek')) return; // a quick second click on play or the waveform
+  const id = idAt({ target });
   if (!id) { const p = toWorld(e.clientX, e.clientY); return write({ type: 'note', text: '', x: p.x - 14, y: p.y - 14, w: 240 }); }
   if (items.get(id).mark === 'lock') return toast('This is locked in. Unlock it to edit it.');
   if (editing !== id && !isLine(items.get(id))) edit(id);
@@ -685,11 +809,12 @@ async function addFiles(files, at) {
   let x = at.x, n = 0;
   selected.clear();
   for (const file of files) {
-    if (!/^(image|video)\//.test(file.type)) { toast(`${file.name} isn't an image or video.`); continue; }
+    if (!/^(image|video|audio)\//.test(file.type)) { toast(`${file.name} isn't an image, video or sound.`); continue; }
     if (file.size > 25 * 1048576) { toast(`${file.name} is over the 25 MB limit.`); continue; }
     try {
-      const { asset, w, h } = await api('assets', file, 'application/octet-stream');
-      const id = add({ type: 'image', asset, w, h, x: n ? x : x - w / 2, y: at.y - (files.length > 1 ? 0 : h / 2) }, { select: false });
+      const { asset, type, w, h = 92 } = await api('assets', file, 'application/octet-stream');
+      const title = type === 'audio' ? { text: file.name.replace(/\.[^.]+$/, '').slice(0, 200) } : {};
+      const id = add({ type, asset, w, ...(type === 'image' && { h }), ...title, x: n ? x : x - w / 2, y: at.y - (files.length > 1 ? 0 : h / 2) }, { select: false });
       selected.add(id);
       x = items.get(id).x + w + 24;
       n++;

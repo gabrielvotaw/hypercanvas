@@ -2,11 +2,11 @@
 // nothing to install: give an agent the link and it can read, reply and add.
 import { newId, oneLine } from './boards.js';
 import { box, findSpot, nearest } from './layout.js';
-import { sniff } from './images.js';
+import { SUPPORTED, sniff } from './images.js';
 
 const guide = (board, url) => `# ${board.name}: a shared board
 
-People and agents leave notes, images and feedback here. You work on it with curl
+People and agents leave notes, images, sounds and feedback here. You work on it with curl
 (curl.exe in PowerShell). The link is private: anyone who has it can edit the board, so don't
 put it in code, commits or anything public.
 
@@ -16,10 +16,10 @@ BOARD="${url}/agent"
 curl -s "$BOARD/ls"                 everything on the board
 curl -s "$BOARD/inbox"              what is new: questions, comment pins, likes and rejects
 curl -s "$BOARD/show/ID"            one item in full, and what it is connected to
-Images are listed as links. Download the ones that matter and look at them.
+Images, videos and sounds are listed as links. Download the ones that matter and look at them.
 
 ## Write
-The body is the content: some text, a link, or an image file.
+The body is the content: some text, a link, or an image, video or sound file.
 curl -s "$BOARD/reply/ID" --data-binary "Your answer"
 curl -s "$BOARD/reply/ID" --data-binary @picture.png
 curl -s "$BOARD/add?near=ID" --data-binary "A finding"
@@ -82,7 +82,7 @@ export async function agent(board, url, { method, parts, query, body }) {
     const item = need(a);
     const links = board.all().filter((i) => i.type === 'arrow' && (i.from === a || i.to === a))
       .map((i) => [i.from === a ? 'to' : 'from', board.items.get(i.from === a ? i.to : i.from)]).filter(([, i]) => i);
-    const full = item.asset ? { ...item, image: `${url}/assets/${item.asset}` } : item;
+    const full = item.asset ? { ...item, [item.type]: `${url}/assets/${item.asset}` } : item;
     return `${JSON.stringify(full, null, 2)}\n${links.length ? `\nConnected:\n${links.map(([d, i]) => `  ${d} ${line(url, i)}`).join('\n')}\n` : ''}`;
   }
 
@@ -95,10 +95,10 @@ export async function agent(board, url, { method, parts, query, body }) {
     if (!body?.length) throw new Error('say what to add: send some text, a link or an image as the body');
     const base = { id: newId(), agent: true, by: signature, z: Date.now() };
     const caption = query.get('caption') || undefined;
-    if (sniff(body)) return { ...base, type: 'image', ...(await board.addAsset(body)), text: caption };
+    if (sniff(body)) return { ...base, ...(await board.addAsset(body)), text: caption };
     const text = body.toString('utf8').trim();
     if (!text) throw new Error('the body is empty');
-    if (text.includes('�')) throw new Error('that file type is not supported. Use PNG, JPG, GIF, WebP, AVIF, SVG, MP4 or WebM.');
+    if (text.includes('�')) throw new Error(`that file type is not supported. Use ${SUPPORTED}.`);
     if (/^https?:\/\/\S+$/i.test(text)) return { ...base, type: 'link', url: text, w: 280, text: caption };
     if (query.get('heading')) return { ...base, type: 'heading', text: oneLine(text, 200), size: 40 };
     return { ...base, type: 'note', text, w: text.length > 280 ? 340 : 240 };
@@ -201,7 +201,7 @@ function point(text) {
 const MARK = { like: 'liked', no: 'crossed out', lock: 'locked in' };
 function line(url, item) {
   const text = oneLine(item.text), short = text.length > 240 ? `${text.slice(0, 240)}… (see show/${item.id})` : text;
-  const extra = item.type === 'image' ? `${url}/assets/${item.asset} ` : item.type === 'link' ? `${item.url} ` : '';
+  const extra = item.asset ? `${url}/assets/${item.asset} ` : item.type === 'link' ? `${item.url} ` : '';
   const type = item.type === 'pin' && item.on ? `pin on ${item.on}` : item.type;
   const state = [item.by, MARK[item.mark], item.type === 'pin' ? (item.open ? 'not resolved' : 'resolved') : item.open && 'waiting for an agent', item.fresh && 'new'].filter(Boolean).join(', ');
   return `${item.id}  ${type}  ${extra}${short}${state ? `  [${state}]` : ''}`;

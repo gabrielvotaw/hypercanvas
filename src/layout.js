@@ -15,6 +15,7 @@ export function box(item) {
     w = Math.max(60, String(item.text ?? '').length * size * 0.56);
     h = size * 1.2;
   } else if (item.type === 'link') h = 84;
+  else if (item.type === 'audio') h = 92;
   else if (item.type === 'image' && item.text) h += 30 + 18 * Math.floor(item.text.length / (w / 7));
   return { x: item.x ?? 0, y: item.y ?? 0, w, h };
 }

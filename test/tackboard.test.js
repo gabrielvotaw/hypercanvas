@@ -4,11 +4,19 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Boards, clean } from '../src/boards.js';
+import { sniff } from '../src/images.js';
 import { box, findSpot } from '../src/layout.js';
 import { arrowPath, strokePath } from '../public/geometry.js';
 import { serve } from '../src/server.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+// A tenth of a second of silence, as a WAV file.
+const WAV = (() => {
+  const n = 800, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  return b;
+})();
 const folder = () => fs.mkdtemp(path.join(os.tmpdir(), 'tackboard-'));
 const note = (id, text, more = {}) => ({ op: 'put', item: { id, type: 'note', text, x: 0, y: 0, w: 240, ...more } });
 
@@ -103,6 +111,29 @@ test('items are checked', () => {
   assert.deepEqual(clean({ ...ok, evil: 1, mark: 'evil', by: ' ' }), ok);
 });
 
+test('sound files are told apart from videos and text', () => {
+  const mp4 = (brand, ...tracks) => Buffer.concat([Buffer.from(`\0\0\0\x18ftyp${brand}\0\0\0\0`, 'latin1'), ...tracks.map((t) => Buffer.from(`\0\0\0\x21hdlr\0\0\0\0\0\0\0\0${t}`, 'latin1'))]);
+  assert.equal(sniff(WAV), 'wav');
+  assert.equal(sniff(Buffer.from('ID3\x04\0\0', 'latin1')), 'mp3');
+  assert.equal(sniff(Buffer.from([0xff, 0xfb, 0x90, 0x64, 0, 0])), 'mp3');
+  assert.equal(sniff(Buffer.from([0xff, 0xfe, 0x68, 0, 0x69, 0])), null); // UTF-16 text
+  assert.equal(sniff(Buffer.from('OggS\0\x02', 'latin1')), 'ogg');
+  assert.equal(sniff(Buffer.from('fLaC\0\0', 'latin1')), 'flac');
+  assert.equal(sniff(mp4('M4A ', 'soun')), 'm4a');
+  assert.equal(sniff(mp4('isom', 'soun')), 'm4a');
+  assert.equal(sniff(mp4('isom', 'vide', 'soun')), 'mp4');
+});
+
+test('sound is kept as an audio item, never as an image', async () => {
+  const board = await new Boards(await folder()).create('x');
+  const { asset, type, w, h } = await board.addAsset(WAV);
+  assert.deepEqual([asset.split('.')[1], type, w, h], ['wav', 'audio', 300, undefined]);
+  const at = { id: 'sound-1', x: 0, y: 0, asset };
+  assert.ok(clean({ ...at, type: 'audio' }));
+  assert.equal(clean({ ...at, type: 'image' }), null);
+  assert.equal(clean({ ...at, type: 'audio', asset: (await board.addAsset(PNG)).asset }), null);
+});
+
 test('changes reach other people live', async (t) => {
   const { app, base, post } = await site(t);
   const stop = new AbortController();
@@ -143,6 +174,9 @@ test('an agent can add images, links, headings and text that looks like markup',
   const { board, agent } = await site(t);
   const add = async (q, body) => board.items.get((await agent(`/add${q}`, body)).split(' ')[0]);
   assert.equal((await add('?caption=One', PNG)).text, 'One');
+  const sound = await add('?caption=Theme', WAV);
+  assert.deepEqual([sound.type, sound.text], ['audio', 'Theme']);
+  assert.match(await agent('/ls'), /audio {2}http:\S+\.wav Theme/);
   assert.equal((await add('', 'https://example.com/a')).type, 'link');
   assert.equal((await add('?heading=1&as=Codex', 'Title')).by, 'Codex');
   assert.equal((await add('', '<b>bold & "quoted"</b>')).text, '<b>bold & "quoted"</b>');

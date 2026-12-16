@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
-import { ASSET_NAME, MAX_ASSET_BYTES, assetName, dimensions, sniff } from './images.js';
+import { ASSET_NAME, MAX_ASSET_BYTES, SUPPORTED, assetName, dimensions, isSound, sniff } from './images.js';
 
 // The link is the only key to a board, so its id has to be impossible to guess.
 const BOARD_ID = /^[A-Za-z0-9]{22}$/;
@@ -9,7 +9,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 const newBoardId = () => Array.from({ length: 22 }, () => LETTERS[randomInt(62)]).join('');
 
 const ID = /^[a-z0-9-]{4,40}$/;
-const TYPES = ['note', 'heading', 'image', 'link', 'arrow', 'draw', 'pin'];
+const TYPES = ['note', 'heading', 'image', 'audio', 'link', 'arrow', 'draw', 'pin'];
 const NUMBERS = ['x', 'y', 'w', 'h', 'z', 'size', 'createdAt', 'updatedAt'];
 const STRINGS = ['text', 'url', 'asset', 'from', 'to', 'points', 'by', 'on', 'mark'];
 // open: a question waiting for an agent, or a comment pin that isn't resolved.
@@ -34,7 +34,8 @@ export function clean(raw) {
   if (!item.by) delete item.by;
   if (!MARKS.includes(item.mark)) delete item.mark;
   if (item.on && !ID.test(item.on)) delete item.on;
-  if (item.type === 'image' ? !ASSET_NAME.test(item.asset) : item.asset) return null;
+  const media = item.type === 'image' || item.type === 'audio';
+  if (media ? !ASSET_NAME.test(item.asset) || isSound(item.asset) !== (item.type === 'audio') : item.asset) return null;
   if (item.type === 'link' ? !/^https?:\/\//i.test(item.url) : item.url) return null;
   if (item.type === 'arrow' ? !(ID.test(item.from) && ID.test(item.to)) : !('x' in item && 'y' in item)) return null;
   return item;
@@ -160,16 +161,17 @@ export class Board {
   async addAsset(buf) {
     if (buf.length > MAX_ASSET_BYTES) throw new Error('that file is over the 25 MB limit');
     const ext = sniff(buf);
-    if (!ext) throw new Error('that file type is not supported. Use PNG, JPG, GIF, WebP, AVIF, SVG, MP4 or WebM.');
+    if (!ext) throw new Error(`that file type is not supported. Use ${SUPPORTED}.`);
     const asset = assetName(buf, ext), file = this.assetPath(asset);
     if (!(await fs.stat(file).catch(() => null))) {
       if (this.bytes + buf.length > MAX_BOARD_BYTES) throw new Error('this board has reached its 500 MB limit');
       this.bytes += buf.length;
       await fs.writeFile(file, buf);
     }
+    if (isSound(asset)) return { asset, type: 'audio', w: 300 };
     const size = dimensions(buf, ext) ?? { w: 640, h: ext === 'mp4' || ext === 'webm' ? 360 : 480 };
     const scale = Math.min(1, 360 / Math.max(size.w, size.h));
-    return { asset, w: Math.round(size.w * scale) || 360, h: Math.round(size.h * scale) || 270 };
+    return { asset, type: 'image', w: Math.round(size.w * scale) || 360, h: Math.round(size.h * scale) || 270 };
   }
 
   assetPath(name) { return path.join(this.dir, 'assets', name); }
