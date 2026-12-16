@@ -1,6 +1,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
+import { box } from './layout.js';
+import { canHold, settle } from '../public/sections.js';
 import { ASSET_NAME, MAX_ASSET_BYTES, SUPPORTED, assetName, dimensions, isSound, sniff } from './images.js';
 
 // The link is the only key to a board, so its id has to be impossible to guess.
@@ -14,7 +16,7 @@ const BUSY = ['writing', 'moving'];
 const BUSY_FOR = 8000; // pages say they are still busy every 3 seconds
 const TYPES = ['note', 'heading', 'image', 'audio', 'link', 'arrow', 'draw', 'pin', 'section'];
 const NUMBERS = ['x', 'y', 'w', 'h', 'z', 'size', 'createdAt', 'updatedAt'];
-const STRINGS = ['text', 'url', 'asset', 'from', 'to', 'points', 'by', 'on', 'in', 'mark'];
+const STRINGS = ['text', 'url', 'asset', 'from', 'to', 'points', 'by', 'on', 'in', 'mark', 're']; // re: what it answers
 // open: a question waiting for an agent, or a comment pin that isn't resolved.
 // fresh: liked, crossed out or locked in, and no agent has seen that yet.
 const FLAGS = ['agent', 'open', 'fresh', 'straight'];
@@ -22,9 +24,21 @@ const MARKS = ['like', 'no', 'lock'];
 const MAX_ITEMS = 10_000;
 const MAX_BOARD_BYTES = 500 * 1024 * 1024;
 const KEEP_SNAPSHOTS = 200;
+const KEEP_CHANGES = 300;   // agents' changes that can still be undone
+const KEEP_SETTLED = 2000;  // settled threads
 
 export const newId = () => Date.now().toString(36).slice(-6) + randomBytes(3).toString('hex').slice(0, 4);
 export const oneLine = (text, max) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** What to call an item in a sentence: its first words, or what it is. */
+export function label(item) {
+  const text = oneLine(item?.text, 200);
+  if (text) return `"${text.length > 40 ? `${text.slice(0, 40).trim()}…` : text}"`;
+  return { image: 'a picture', audio: 'a sound', link: 'a link', arrow: 'an arrow', draw: 'a drawing', pin: 'a comment', section: 'a section' }[item?.type] ?? 'a note';
+}
+
+/** Something someone gets back with a reason: an HTTP status other than 400. */
+export class Refused extends Error { constructor(message, status = 409) { super(message); this.status = status; } }
 
 /** Keep known fields of the right type. Anyone with the link can send anything. */
 export function clean(raw) {
@@ -37,6 +51,7 @@ export function clean(raw) {
   if (!item.by) delete item.by;
   if (!MARKS.includes(item.mark)) delete item.mark;
   if (item.on && !ID.test(item.on)) delete item.on;
+  if (item.re && !ID.test(item.re)) delete item.re;
   if (item.in && (!ID.test(item.in) || ['section', 'arrow', 'pin'].includes(item.type))) delete item.in; // the section it is in
   if (item.type === 'section' && !(item.w > 0 && item.h > 0)) return null;
   const media = item.type === 'image' || item.type === 'audio';
@@ -101,11 +116,15 @@ export class Boards {
 }
 
 export class Board {
-  constructor(id, dir, { name, items = [] }) {
+  constructor(id, dir, { name, items = [], settled = [], changes = [] }) {
     this.id = id;
     this.dir = dir;
     this.name = name;
     this.items = new Map(items.map(clean).filter(Boolean).map((i) => [i.id, i]));
+    // Threads put away from the board, newest first: { id, at, by, title, items }.
+    this.settled = settled.map((t) => ({ ...t, items: t.items.map(clean).filter(Boolean) }));
+    // What agents changed, oldest first: { id, at, who, what, items: { id: [before, after] }, undone }.
+    this.changes = changes;
     this.bytes = 0;
     this.watchers = new Set(); // called with (event, data) on every change
     this.present = new Map();  // page -> { name, doing, ids, until }: who is busy with what, never saved
@@ -150,7 +169,7 @@ export class Board {
    * In a patch, null removes a field, and `was` is the text the person started from.
    * Returns the items as saved, null for deleted ones, once they are on disk.
    */
-  async apply(ops) {
+  async apply(ops, { agent, what } = {}) {
     const saved = {}, now = Date.now();
     // Check everything first, so a bad change can't leave half of a batch behind.
     const next = new Map();
@@ -185,19 +204,168 @@ export class Board {
     const grown = [...next].filter(([id, item]) => item && !this.items.has(id)).length;
     if (grown && this.items.size + grown > MAX_ITEMS) throw new Error(`a board can hold ${MAX_ITEMS} items`);
 
+    const changed = {};
     for (const [id, item] of next) {
       saved[id] = item;
       const old = this.items.get(id);
+      changed[id] = [old ?? null, item];
       // When it started to need an agent: asked, marked, or its words changed while it waits.
       if (item && (item.open || item.fresh) && (!old || ['open', 'fresh', 'mark', 'text'].some((k) => old[k] !== item[k]))) this.flagged.set(id, now);
       if (!item || !(item.open || item.fresh)) this.flagged.delete(id);
       if (item) this.items.set(id, item); else this.items.delete(id);
+    }
+    if (next.size && agent) {
+      // Kept so a person can take it back: as each thing was, and as the agent left it.
+      this.changes.push({ id: newId(), at: now, who: oneLine(agent, 60), what: oneLine(what, 200) || 'changed the board', items: changed });
+      this.changes.splice(0, this.changes.length - KEEP_CHANGES);
+      this.tell('history', null);
     }
     if (next.size) {
       this.tell('items', { put: [...next.values()].filter(Boolean), del: [...next].filter(([, i]) => !i).map(([id]) => id) });
       await this.save();
     }
     return saved;
+  }
+
+  /**
+   * Adds to `ops` what sections do about them, so it all happens in one change: sections
+   * that something left pull their edges back in, the sections in `grow` grow around what
+   * they hold, and whatever they grow into is pushed aside. Only the sections named grow:
+   * the sizes of things here are guesses, and other sections are as people left them.
+   */
+  withRoom(ops, grow = []) {
+    const now = new Map(this.all().map((i) => [i.id, i])), left = new Set(), sized = new Set();
+    for (const op of ops) {
+      const id = op.id ?? op.item.id, old = this.items.get(id);
+      if (old?.in) left.add(old.in);
+      if (old?.type === 'section' && op.set && ('w' in op.set || 'h' in op.set)) sized.add(id); // sized on purpose
+      if (op.op === 'del') now.delete(id);
+      else now.set(id, op.op === 'put' ? op.item : { ...now.get(id), ...op.set });
+    }
+    for (const id of sized) left.delete(id);
+    const held = new Map([...left].map((id) => [id, this.all().filter((i) => canHold(i) && i.in === id).map(box)]));
+    const before = new Map([...left, ...sized].filter((id) => this.items.has(id)).map((id) => [id, box(this.items.get(id))]));
+    for (const [id, set] of settle(now.values(), box, { before, held, only: new Set(grow.filter(Boolean)), still: new Set(this.whoIsBusy().flatMap((p) => p.ids)) })) {
+      const op = ops.find((o) => (o.id ?? o.item.id) === id && o.op !== 'del');
+      if (op) Object.assign(op.item ?? op.set, set); else ops.push({ op: 'patch', id, set });
+    }
+    return ops;
+  }
+
+  /**
+   * Takes back what an agent changed (back), or does it again. Only what is still as that
+   * change left it is touched, so nothing anyone did since is lost: the rest is listed in
+   * `kept`. What it added goes away, unless something was attached to it or it was rewritten.
+   */
+  async revert(id, back = true) {
+    const entry = this.changes.find((e) => e.id === id);
+    if (!entry) throw new Refused('that change is not in the history any more', 404);
+    if (!!entry.undone === back) throw new Refused(back ? 'that change is undone already' : 'that change is not undone');
+    const ops = [], kept = [], going = new Map();
+    for (const [id, pair] of Object.entries(entry.items)) {
+      const [from, to] = back ? [pair[1], pair[0]] : pair; // from: as it is meant to be now, to: as it will be
+      const now = this.items.get(id) ?? null;
+      if (!to) {
+        if (!now) continue;
+        if (from && ['text', 'asset', 'url'].some((k) => now[k] !== from[k])) kept.push(`${label(now)}, which was changed since`);
+        else going.set(id, now);
+      } else if (!from) {
+        if (!now) ops.push({ op: 'put', item: to });
+      } else if (!now) {
+        kept.push(`${label(to)}, which was deleted since`);
+      } else {
+        const set = {};
+        let skipped = false;
+        for (const k of new Set([...Object.keys(from), ...Object.keys(to)])) {
+          if (k === 'updatedAt' || from[k] === to[k]) continue;
+          if (now[k] === from[k]) set[k] = to[k] ?? null; else skipped = true;
+        }
+        if (skipped) kept.push(`part of ${label(now)}, which was changed since`);
+        if (Object.keys(set).length) ops.push({ op: 'patch', id, set });
+      }
+    }
+    // Something that had comments, arrows or a section's contents added since stays.
+    for (let again = true; again;) {
+      again = false;
+      for (const [id, item] of going) {
+        if (!this.all().some((i) => !going.has(i.id) && [i.from, i.to, i.on, i.in, i.re].includes(id))) continue;
+        going.delete(id);
+        kept.push(`${label(item)}, which has had things added to it since`);
+        again = true;
+      }
+    }
+    for (const id of going.keys()) ops.push({ op: 'del', id });
+    if (back) entry.undone = Date.now(); else delete entry.undone;
+    if (ops.length) await this.apply(ops); else await this.save();
+    this.tell('history', null);
+    return { kept };
+  }
+
+  /**
+   * Everything that belongs with `ids`: comment pins on them, answers to them, what a section
+   * holds, and the arrows that join any of it.
+   */
+  threadOf(ids) {
+    const all = this.all(), out = new Set();
+    const take = (id) => {
+      const item = this.items.get(id);
+      if (!item || out.has(id)) return;
+      out.add(id);
+      for (const i of all) {
+        if (i.on === id || i.re === id || (item.type === 'section' && i.in === id)) take(i.id);
+        // Before answers said what they answer: an agent's note it points to, added after it.
+        if (i.type === 'arrow' && i.from === id) {
+          const to = this.items.get(i.to);
+          if (to?.agent && to.type !== 'section' && (to.createdAt ?? 0) >= (item.createdAt ?? 0)) take(to.id);
+        }
+      }
+    };
+    for (const id of ids) take(id);
+    for (const i of all) if (i.type === 'arrow' && (out.has(i.from) || out.has(i.to))) out.add(i.id);
+    return [...out].map((id) => this.items.get(id));
+  }
+
+  /** Puts `ids` and what belongs with them away from the board, where they can be read and brought back. */
+  async settle(ids, by) {
+    ids = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && this.items.has(id));
+    if (!ids.length) throw new Refused('there is nothing there to settle', 404);
+    const thread = this.threadOf(ids);
+    for (const item of thread) {
+      const p = this.busyWith(item.id);
+      if (p) throw new Refused(`${p.name || 'Someone'} is ${p.doing === 'writing' ? 'writing in' : 'moving'} ${label(item)} right now`);
+    }
+    const first = [...ids.map((id) => this.items.get(id)), ...thread].find((i) => oneLine(i.text, 1));
+    const record = { id: newId(), at: Date.now(), by: oneLine(by, 60) || undefined, title: oneLine(first?.text, 120) || 'Untitled', items: thread };
+    this.settled.unshift(record);
+    this.settled.splice(KEEP_SETTLED);
+    try { await this.apply(this.withRoom(thread.map((i) => ({ op: 'del', id: i.id })))); } catch (err) { this.settled.shift(); throw err; }
+    this.tell('history', null);
+    return record;
+  }
+
+  /** Brings a settled thread back where it was. Returns the ids of what came back. */
+  async restore(id) {
+    const at = this.settled.findIndex((t) => t.id === id);
+    if (at < 0) throw new Refused('that thread is not settled any more', 404);
+    const record = this.settled[at], back = new Set(record.items.map((i) => i.id));
+    const there = (ref) => this.items.has(ref) || back.has(ref);
+    const items = record.items.filter((i) => !this.items.has(i.id))
+      .filter((i) => i.type !== 'arrow' || (there(i.from) && there(i.to)))
+      .map((i) => (i.in && !there(i.in) ? { ...i, in: undefined } : i)); // its section is gone
+    this.settled.splice(at, 1);
+    try {
+      await this.apply(this.withRoom(items.map((item) => ({ op: 'put', item })), [...new Set(items.map((i) => i.in))]));
+    } catch (err) { this.settled.splice(at, 0, record); throw err; }
+    this.tell('history', null);
+    return items.map((i) => i.id);
+  }
+
+  /** What the History panel shows: agents' changes, newest first, and settled threads. */
+  history() {
+    return {
+      changes: this.changes.slice().reverse().map(({ id, at, who, what, undone, items }) => ({ id, at, who, what, undone: !!undone, ids: Object.keys(items) })),
+      settled: this.settled,
+    };
   }
 
   async rename(name) {
@@ -233,7 +401,7 @@ export class Board {
         this.unsaved = false;
         const file = path.join(this.dir, 'board.json');
         await this.#snapshot(file);
-        await fs.writeFile(`${file}.tmp`, JSON.stringify({ name: this.name, items: this.all() }, null, 1));
+        await fs.writeFile(`${file}.tmp`, JSON.stringify({ name: this.name, items: this.all(), settled: this.settled, changes: this.changes }, null, 1));
         await patiently(() => fs.rename(`${file}.tmp`, file));
       }
     })().finally(() => { this.saving = null; });

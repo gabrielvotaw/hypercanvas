@@ -27,6 +27,7 @@
 
 <div id="status">
   <span id="trouble" role="status" hidden></span>
+  <button id="history-open" aria-label="History" title="History: undo what agents did, and read settled threads"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 108.5-8.5A8.6 8.6 0 005.6 6.4L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2"/></svg></button>
   <button id="search-open" aria-label="Find on this board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.3 15.3L20 20"/></svg></button>
   <button id="my-name" title="Shown on what you add. Optional."></button>
   <input id="my-name-input" aria-label="Your name" placeholder="Your name" maxlength="60" hidden>
@@ -42,6 +43,18 @@
   <button data-step="1" aria-label="Next match" title="Next (Enter)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
   <button class="close" aria-label="Close search" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
 </div>
+
+<aside id="history" aria-label="History" hidden>
+  <header>
+    <h2>History</h2>
+    <button class="close" aria-label="Close history" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+  </header>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="changes" aria-selected="true">Agents' changes</button>
+    <button role="tab" data-tab="settled" aria-selected="false">Settled</button>
+  </div>
+  <div class="list" role="tabpanel"></div>
+</aside>
 
 <div id="actions" role="toolbar" aria-label="Selected item" hidden></div>
 

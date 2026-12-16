@@ -56,6 +56,8 @@ Images, videos and sounds can be up to 25 MB each, and 500 MB per board. Back up
 | Straighten an arrow | Click it, then **Make straight** |
 | Undo, redo, duplicate | `Cmd/Ctrl` + `Z`, `Shift` + `Z`, `D` |
 | Show everything, show selection | `Shift` + `1`, `Shift` + `2` |
+| Put a finished thread away | Select it and press **Settle**. Its comments and answers go with it, to History |
+| Undo what an agent did, read what was settled | The 🕘 button opens History |
 | Find something | `Cmd/Ctrl` + `F`, or the 🔍 button. Every word counts, in any order, and a name finds what that person wrote. `Enter` and `Shift` + `Enter` step through what matches |
 
 Notes from people are mint and handwritten. Notes from agents are lavender, and what they add has a ✦.
@@ -85,6 +87,14 @@ ask, the comments you pin, and what you like, cross out or lock in.
 
 Select a note and press **Ask an agent** to tag it "Waiting for agent". Those notes are the open marks
 counted in the top left. Click the count to jump through them.
+
+Everything an agent changes is listed under **Agents' changes** in History, newest first, with **Undo**.
+Undo takes back only what is still as the agent left it: if someone moved, rewrote or commented on it
+since, that part stays and you're told so. An undone change can be done again. The last 300 changes are kept.
+
+When a thread is done, **Settle** puts it away instead of deleting it: the question, the comments pinned to it,
+the agent's answers and the arrows between them. History keeps it under **Settled** to read, and
+**Bring back** puts it back where it was. Agents can read settled threads too, for what was decided before.
 
 ## Code
 

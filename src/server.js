@@ -79,6 +79,16 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
         if (!Array.isArray(ops)) throw new Error('ops must be a list');
         return json(res, { saved: await board.apply(ops) });
       }
+      case 'GET history': return json(res, board.history());
+      case 'POST undo': case 'POST redo': {
+        const { id: change } = JSON.parse(await body(req, 10_000));
+        return json(res, await board.revert(change, action === 'undo'));
+      }
+      case 'POST settle': {
+        const { ids, by } = JSON.parse(await body(req, 200_000));
+        return json(res, { settled: (await board.settle(ids, by)).id });
+      }
+      case 'POST restore': return json(res, { back: await board.restore(JSON.parse(await body(req, 10_000)).id) });
       case 'POST assets': return json(res, await board.addAsset(await body(req, MAX_ASSET_BYTES)));
       case 'POST name': return json(res, { name: await board.rename(JSON.parse(await body(req, 10_000)).name) });
       default: return json(res, { error: 'not found' }, 404);

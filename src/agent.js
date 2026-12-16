@@ -1,9 +1,9 @@
 // The plain text side of a board, for agents. Everything works with curl, so there is
 // nothing to install: give an agent the link and it can read, reply and add.
-import { newId, oneLine } from './boards.js';
+import { label, newId, oneLine } from './boards.js';
 import { box, findSpot, nearest } from './layout.js';
 import { SUPPORTED, isSound, sniff } from './images.js';
-import { HEAD, PAD, canHold, sectionFor, settle, tidied } from '../public/sections.js';
+import { HEAD, PAD, canHold, sectionFor, tidied } from '../public/sections.js';
 import { find as search } from '../public/search.js';
 
 const guide = (board, url) => `# ${board.name}: a shared board
@@ -20,6 +20,8 @@ curl -s "$BOARD/inbox"              what is new: questions, comment pins, likes 
 curl -s "$BOARD/show/ID"            one item in full, and what it is connected to
 curl -s "$BOARD/find?q=launch+plan" what has all of these words, in any order (or was written by
                                     someone with that name). Cheaper than ls on a big board.
+curl -s "$BOARD/settled"            threads people put away when they were done. Read it for what
+                                    was decided before.
 Images, videos and sounds are listed as links. Download the ones that matter and look at them.
 
 ## Write
@@ -32,6 +34,8 @@ curl -s "$BOARD/edit/ID" --data-binary "New text"
 curl -s "$BOARD/edit/ID" --data-binary @better.png     swap the picture, video or sound for a new file
 curl -s -X POST "$BOARD/done/ID"    for feedback that needs no answer
 curl -s -X POST "$BOARD/connect/ID/ID"    draw an arrow
+curl -s -X POST "$BOARD/settle/ID"  put a finished thread away, with its comments and answers.
+                                    Only when the person asks: it leaves the board.
 Options for add and reply: near=ID, from=ID (adds an arrow), at=X,Y, caption=..., heading=1.
 Add as=YOUR-NAME to what you add, so people can see who wrote it.
 
@@ -51,6 +55,7 @@ curl -s -X POST "$BOARD/tidy/ID"    close the gaps in a section: what it holds g
 ## Working with people
 - When someone is writing in something or moving it, ls says so, and changing, moving or deleting
   it is refused until they are done. Work on something else and come back to it.
+- What you change shows in the board's History, where people can undo it.
 - Replying takes it out of the inbox. A like is a preference to remember, so it rarely needs a reply.
 - An item that is locked in is a final decision. Build on it and don't offer alternatives.
   Don't bring back ideas that were crossed out.
@@ -73,9 +78,9 @@ export async function agent(board, url, { method, parts, query, body }) {
   const [command = '', a, b] = parts;
   const writing = method === 'POST';
   const signature = oneLine(query.get('as'), 60) || 'Agent';
-  const run = { '': () => guide(board, url), ls, show, find, inbox, add, reply, edit, done, connect, rm, tidy }[command];
+  const run = { '': () => guide(board, url), ls, show, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle }[command];
   if (!run) throw new NotFound(`there is no "${command}". See ${url}/agent`);
-  if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
+  if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy', 'settle'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
   return run();
 
   function need(id) {
@@ -154,40 +159,19 @@ export async function agent(board, url, { method, parts, query, body }) {
     return { op: 'put', item: { id: newId(), type: 'arrow', from, to, agent: true, by: signature, z: Date.now() } };
   }
 
-  /**
-   * Adds to `ops` what sections do about them, so it all happens in one change: sections
-   * that something left pull their edges back in, the sections in `grow` grow around what
-   * they hold, and whatever they grow into is pushed aside. Only the sections named grow:
-   * the sizes of things here are guesses, and other sections are as people left them.
-   */
-  function refit(ops, grow = []) {
-    const now = new Map(board.all().map((i) => [i.id, i])), left = new Set(), sized = new Set();
-    for (const op of ops) {
-      const id = op.id ?? op.item.id, old = board.items.get(id);
-      if (old?.in) left.add(old.in);
-      if (old?.type === 'section' && op.set && ('w' in op.set || 'h' in op.set)) sized.add(id); // sized on purpose
-      if (op.op === 'del') now.delete(id);
-      else now.set(id, op.op === 'put' ? op.item : { ...now.get(id), ...op.set });
-    }
-    for (const id of sized) left.delete(id);
-    const held = new Map([...left].map((id) => [id, board.all().filter((i) => canHold(i) && i.in === id).map(box)]));
-    const before = new Map([...left, ...sized].filter((id) => board.items.has(id)).map((id) => [id, box(board.items.get(id))]));
-    for (const [id, set] of settle(now.values(), box, { before, held, only: new Set(grow.filter(Boolean)), still: new Set(board.whoIsBusy().flatMap((p) => p.ids)) })) {
-      const op = ops.find((o) => (o.id ?? o.item.id) === id && o.op !== 'del');
-      if (op) Object.assign(op.item ?? op.set, set); else ops.push({ op: 'patch', id, set });
-    }
-    return ops;
-  }
+  function refit(ops, grow) { return board.withRoom(ops, grow); }
 
   /**
    * Saves `item` with the other ops, in the section it lands in, or the one it was put in
    * on purpose, which grows around it.
    */
-  async function place(item, ops = []) {
+  async function place(item, ops, what) {
     const sections = board.all().filter((i) => i.type === 'section');
     if (canHold(item) && !item.in) { const s = sectionFor(sections, box(item)); if (s) item.in = s; }
-    await board.apply(refit([{ op: 'put', item }, ...ops], [item.in]));
+    await board.apply(refit([{ op: 'put', item }, ...ops], [item.in]), as(what));
   }
+  /** Who made a change and what it was, for the board's history, where people can undo it. */
+  function as(what) { return { agent: signature, what }; }
 
   async function add() {
     const from = query.get('from') && need(query.get('from'));
@@ -198,7 +182,7 @@ export async function agent(board, url, { method, parts, query, body }) {
     const item = await build();
     if (section && item.type === 'section') throw new Error('a section cannot go inside another one');
     const spot = at || (section ? nextIn(board.all(), section, box(item)) : findSpot(board.all(), box(item), anchor));
-    await place({ ...item, ...spot, ...(section && { in: section.id }) }, from ? [arrow(from.id, item.id)] : []);
+    await place({ ...item, ...spot, ...(section && { in: section.id }) }, from ? [arrow(from.id, item.id)] : [], `added ${label(item)}${section ? ` to ${label(section)}` : ''}`);
     return `${item.id} added${section ? ` to ${section.id}` : ''}.\n`;
   }
 
@@ -206,10 +190,10 @@ export async function agent(board, url, { method, parts, query, body }) {
     const mark = need(a);
     const about = (mark.type === 'pin' && board.items.get(mark.on)) || mark; // a pin is answered beside what it is on
     const item = await build();
-    await place({ ...item, ...findSpot(board.all(), box(item), about) }, [
+    await place({ ...item, re: mark.id, ...findSpot(board.all(), box(item), about) }, [
       ...(about.type === 'pin' ? [] : [arrow(about.id, item.id)]),
       { op: 'patch', id: mark.id, set: { open: null, fresh: null } },
-    ]);
+    ], `replied to ${label(mark)}`);
     return `${item.id} added, and ${mark.id} is closed.\n`;
   }
 
@@ -228,7 +212,7 @@ export async function agent(board, url, { method, parts, query, body }) {
     if (file && !before.asset) throw new Error(`${a} is a ${before.type}, so it has no file to swap. Add the file as a new item instead.`);
     if (before.mark === 'lock' && (at || text || file)) throw new Error(`${a} is locked in. Ask the person to unlock it on the board first. Putting it in a section with in=ID still works.`);
     const others = board.all().filter((i) => i.id !== a), sections = others.filter((i) => i.type === 'section');
-    let to = at, said = `${a} changed.`;
+    let to = at, said = `${a} changed.`, what = text ? `rewrote ${label(before)}` : file ? `swapped the file of ${label(before)}` : `moved ${label(before)}`;
     if (into) {
       if (!canHold(before)) throw new Error(`${a} is ${before.type === 'section' ? 'a section, and sections cannot go inside each other' : `an ${before.type}, which goes where it points`}`);
       if (into === 'none') {
@@ -236,12 +220,14 @@ export async function agent(board, url, { method, parts, query, body }) {
         if (!section) return `${a} is not in a section.\n`;
         to = { ...findSpot(others, box(before), section), in: null }; // beside the section, outside it
         said = `${a} taken out of ${section.id}.`;
+        what = `took ${label(before)} out of ${label(section)}`;
       } else {
         const section = need(into);
         if (section.type !== 'section') throw new Error(`${into} is not a section. See ${url}/agent/ls`);
         if (before.in === into) return `${a} is in ${into} already.\n`;
         to = { ...nextIn(others, section, box(before)), in: into };
         said = `${a} moved into ${into}.`;
+        what = `moved ${label(before)} into ${label(section)}`;
       }
     }
     const set = { ...(text && { text }), ...to, ...(file && await swapped(before)) }, ops = [{ op: 'patch', id: a, set }];
@@ -256,7 +242,7 @@ export async function agent(board, url, { method, parts, query, body }) {
       if (at && canHold(before)) set.in = sectionFor(sections, box({ ...before, ...at }), before.in) ?? null;
     }
     // The section it went into grows around it, and the one it left shrinks.
-    await board.apply(to || file ? refit(ops, [set.in ?? before.in]) : ops);
+    await board.apply(to || file ? refit(ops, [set.in ?? before.in]) : ops, as(what));
     return `${said}\n`;
   }
 
@@ -269,16 +255,16 @@ export async function agent(board, url, { method, parts, query, body }) {
   }
 
   async function done() {
-    need(a);
-    await board.apply([{ op: 'patch', id: a, set: { open: null, fresh: null } }]);
+    const item = need(a);
+    await board.apply([{ op: 'patch', id: a, set: { open: null, fresh: null } }], as(`closed ${label(item)}`));
     return `${a} closed.\n`;
   }
 
   async function connect() {
-    need(a); need(b);
+    const from = need(a), to = need(b);
     const there = board.all().find((i) => i.type === 'arrow' && i.from === a && i.to === b);
     if (there) return `${a} -> ${b} are connected already, by ${there.id}.\n`;
-    await board.apply([arrow(a, b)]);
+    await board.apply([arrow(a, b)], as(`connected ${label(from)} to ${label(to)}`));
     return `${a} -> ${b} connected.\n`;
   }
 
@@ -293,20 +279,36 @@ export async function agent(board, url, { method, parts, query, body }) {
     const moves = tidied(board.all(), section, box);
     if (!moves.size) return `${a} is tidy already.\n`;
     // If it came out taller than it was, it pushes what is below.
-    await board.apply(refit([...moves].map(([id, set]) => ({ op: 'patch', id, set })), [a]));
+    await board.apply(refit([...moves].map(([id, set]) => ({ op: 'patch', id, set })), [a]), as(`tidied ${label(section)}`));
     return `${a} tidied.\n`;
   }
 
   async function rm() {
-    unlocked(a);
+    const item = unlocked(a);
     free([a]);
     const attached = board.all().filter((i) => [i.from, i.to, i.on].includes(a));
     const freed = board.all().filter((i) => i.in === a); // what a section held stays
     await board.apply(refit([
       ...[a, ...attached.map((i) => i.id)].map((id) => ({ op: 'del', id })),
       ...freed.map((i) => ({ op: 'patch', id: i.id, set: { in: null } })),
-    ]));
+    ]), as(`deleted ${label(item)}`));
     return `${a} deleted.\n`;
+  }
+
+  /** Puts a finished thread away: off the board, but kept where people can read it and bring it back. */
+  async function settle() {
+    const item = need(a);
+    free(board.threadOf([a]).map((i) => i.id));
+    const record = await board.settle([a], signature);
+    return `${label(item)} settled, with ${record.items.length - 1} ${record.items.length === 2 ? 'thing' : 'things'} that went with it. People can bring it back from History on the board.\n`;
+  }
+
+  function settled() {
+    if (!board.settled.length) return 'Nothing has been settled yet.\n';
+    return `${board.settled.map((t) => [
+      `${t.title}  [settled ${new Date(t.at).toISOString().slice(0, 10)}${t.by ? ` by ${t.by}` : ''}]`,
+      ...inReadingOrder(t.items.filter((i) => i.type !== 'arrow')).map((i) => `  ${line(url, i)}`),
+    ].join('\n')).join('\n\n')}\n`;
   }
 }
 

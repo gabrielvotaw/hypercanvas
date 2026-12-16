@@ -553,3 +553,91 @@ test('an agent can find things by their words', async (t) => {
   assert.match(await agent('/find'), /find needs some words/);
   assert.match(await agent(''), /find\?q=/);
 });
+
+test("a person can undo an agent's change, and do it again", async (t) => {
+  const { board, agent, post, base, app } = await site(t);
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', text: 'Questions', x: 0, y: 0, w: 320, h: 200 } },
+    note('note-1', 'What next?', { x: 24, y: 56, open: true, in: 'sec-1', by: 'Ana' }),
+  ]);
+  const before = JSON.stringify(board.all());
+  const id = (await agent('/reply/note-1', 'Ship it')).split(' ')[0];
+  assert.equal(board.items.get(id).re, 'note-1', 'an answer says what it answers');
+  const history = await (await fetch(`${app.address}${base}/history`)).json();
+  assert.equal(history.changes[0].what, 'replied to "What next?"');
+  assert.equal(history.changes[0].who, 'Agent');
+
+  const undo = (change) => post(`${base}/undo`, { id: change }).then((r) => r.json());
+  assert.deepEqual(await undo(history.changes[0].id), { kept: [] });
+  assert.equal(JSON.stringify(board.all().map(({ updatedAt, ...i }) => i)), JSON.stringify(JSON.parse(before).map(({ updatedAt, ...i }) => i)), 'the board is as it was');
+  assert.equal(board.history().changes[0].undone, true);
+  assert.match((await undo(history.changes[0].id)).error, /undone already/);
+
+  await post(`${base}/redo`, { id: history.changes[0].id });
+  assert.equal(board.items.get(id).text, 'Ship it');
+  assert.equal(board.items.get('note-1').open, undefined);
+
+  // People's own changes are not in it: they undo those on their page.
+  await board.apply([{ op: 'patch', id: 'note-1', set: { x: 30 } }]);
+  assert.equal(board.history().changes.length, 1);
+});
+
+test('undoing an agent leaves alone what people changed since', async (t) => {
+  const { board, agent, post, base } = await site(t);
+  await board.apply([note('note-1', 'Draft', { by: 'Ana' })]);
+  await agent('/edit/note-1', 'Better draft');
+  const added = (await agent('/add?at=0,400', 'An idea')).split(' ')[0];
+  const commented = (await agent('/add?at=400,400', 'Another idea')).split(' ')[0];
+  // Since then: Ana moved her note, rewrote the first idea and commented on the second.
+  await board.apply([
+    { op: 'patch', id: 'note-1', set: { x: 99 } },
+    { op: 'patch', id: added, set: { text: 'An idea, made better by Ana' } },
+    { op: 'put', item: { id: 'pin-1', type: 'pin', on: commented, text: 'Yes!', x: 410, y: 410, open: true } },
+  ]);
+  const [third, second, first] = board.history().changes;
+  const undo = (change) => post(`${base}/undo`, { id: change.id }).then((r) => r.json());
+
+  assert.deepEqual(await undo(first), { kept: [] });
+  assert.deepEqual([board.items.get('note-1').text, board.items.get('note-1').x], ['Draft', 99], 'the words go back, the move stays');
+  assert.deepEqual(await undo(second), { kept: ['"An idea, made better by Ana", which was changed since'] });
+  assert.ok(board.items.has(added));
+  assert.deepEqual(await undo(third), { kept: ['"Another idea", which has had things added to it since'] });
+  assert.ok(board.items.has(commented));
+});
+
+test('a thread is settled with its answers and comments, and comes back where it was', async (t) => {
+  const { board, agent, post, base, app, data, id: boardId } = await site(t);
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', text: 'Questions', x: 0, y: 0, w: 640, h: 200 } },
+    note('note-1', 'Which logo?', { x: 24, y: 56, open: true, in: 'sec-1', by: 'Ana' }),
+    note('note-2', 'Unrelated', { x: 24, y: 900 }),
+    { op: 'put', item: { id: 'pin-1', type: 'pin', text: 'The blue one?', x: 300, y: 900, open: true } },
+  ]);
+  const answer = (await agent('/reply/note-1', 'The round one')).split(' ')[0];
+  const pinAnswer = (await agent('/reply/pin-1', 'Agreed, blue')).split(' ')[0];
+  await board.apply([{ op: 'put', item: { id: 'pin-2', type: 'pin', on: 'note-1', text: 'Done, thanks', x: 30, y: 60 } }]);
+  const shape = (id) => { const { updatedAt, ...i } = board.items.get(id); return i; };
+  const was = ['note-1', answer, 'pin-2', 'sec-1'].map(shape);
+
+  const { settled } = await (await post(`${base}/settle`, { ids: ['note-1'], by: 'Ana' })).json();
+  for (const gone of ['note-1', answer, 'pin-2']) assert.ok(!board.items.has(gone), `${gone} is put away`);
+  assert.ok(!board.all().some((i) => i.type === 'arrow'), 'with the arrow to its answer');
+  assert.ok(board.items.has('note-2') && board.items.has('sec-1'));
+  const [thread] = board.history().settled;
+  assert.deepEqual([thread.id, thread.title, thread.by, thread.items.length], [settled, 'Which logo?', 'Ana', 4]);
+  assert.match(await agent('/settled'), /Which logo\?  \[settled .* by Ana\]\n {2}.*note-1 {2}note {2}Which logo\?/);
+
+  // The same board after a restart still has it.
+  await app.boards.flush();
+  const again = await new Boards(data).open(boardId);
+  assert.equal(again.settled[0].title, 'Which logo?');
+
+  await post(`${base}/restore`, { id: settled });
+  assert.deepEqual(['note-1', answer, 'pin-2', 'sec-1'].map(shape), was, 'back where it was');
+  assert.ok(board.all().some((i) => i.type === 'arrow' && i.from === 'note-1' && i.to === answer));
+  assert.equal(board.history().settled.length, 0);
+
+  // An agent can settle a comment and its answer, which said what it answered.
+  assert.match(await agent('/settle/pin-1', ''), /"The blue one\?" settled, with 1 thing/);
+  assert.ok(!board.items.has(pinAnswer));
+});

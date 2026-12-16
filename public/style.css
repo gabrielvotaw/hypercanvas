@@ -159,7 +159,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .draw.selected .stroke { filter: drop-shadow(0 0 2px var(--select)) drop-shadow(0 0 1px var(--select)); }
 #board:not([data-tool=select]) .hit { pointer-events: none; }
 
-#title, #status, #tools, #map, #actions, #toast, #search { position: fixed; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
+#title, #status, #tools, #map, #actions, #toast, #search, #history { position: fixed; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
 #title { left: 12px; top: 12px; display: flex; align-items: center; max-width: 45vw; white-space: nowrap; }
 #title button, #title input { font: inherit; font-weight: 650; color: inherit; padding: 7px 10px 7px 12px; border-radius: 7px; min-width: 0; max-width: 100%; }
 #title button { overflow: hidden; text-overflow: ellipsis; cursor: text; outline-offset: -3px; } #title button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
@@ -208,6 +208,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .home [role=alert] { color: var(--marker); margin: 12px 0 0; }
 
 @media (max-width: 640px) {
+  #history { top: 58px; left: 12px; width: auto; }
   #search { max-width: calc(100vw - 24px); } #search input { width: 0; flex: 1; min-width: 90px; }
   #map canvas { display: none; } #map div { border: 0; } #map { bottom: 70px; }
   #title span, #my-name, #agent-link { display: none; } #status { max-width: 60vw; }
@@ -234,6 +235,42 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #search button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #search button:disabled { opacity: .35; pointer-events: none; }
 @media (max-width: 1100px) { #search { top: 58px; } } /* below the title and the buttons, where they'd meet */
+/* History: what agents changed, and threads put away. */
+#history { right: 12px; top: 60px; bottom: 12px; width: 360px; display: flex; flex-direction: column; box-shadow: var(--lift); z-index: 6; overflow: hidden; }
+#history header { display: flex; align-items: center; padding: 6px 6px 6px 16px; }
+#history h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 650; }
+#history svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#history .close { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 5px; }
+#history .close:hover, #history .what:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+#history .tabs { display: flex; gap: 4px; padding: 0 12px 10px; border-bottom: 1px solid var(--edge); }
+#history [role=tab] { flex: 1; padding: 6px 8px; border-radius: 6px; color: var(--soft); font-weight: 600; }
+#history [role=tab][aria-selected=true] { background: var(--accent); color: var(--on-accent); }
+#history .list { flex: 1; overflow: auto; padding: 6px 0 12px; }
+#history .none { color: var(--soft); padding: 14px 16px; margin: 0; }
+#history .entry { display: flex; align-items: flex-start; gap: 6px; padding: 4px 10px 4px 6px; }
+#history .entry + .entry { border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); }
+#history .what { flex: 1; min-width: 0; text-align: left; padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+#history .what b { font-weight: 650; }
+#history small { display: block; color: var(--soft); font-size: 12px; margin-top: 2px; }
+#history .undone .what { color: var(--soft); }
+#history .undone .act { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--soft) 70%, transparent); }
+#history .do { flex: none; margin-top: 4px; padding: 4px 10px; border-radius: 6px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--edge); }
+#history .do:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+#history .do:disabled { opacity: .5; }
+#history details { padding: 4px 10px 4px 6px; }
+#history details + details { border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); }
+#history summary { display: flex; align-items: flex-start; gap: 6px; list-style: none; cursor: pointer; }
+#history summary::-webkit-details-marker { display: none; }
+#history summary .what { pointer-events: none; }
+#history summary:hover .what { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+#history summary .what::before { content: '▸'; display: inline-block; width: 14px; color: var(--soft); transition: transform .15s; }
+#history details[open] summary .what::before { transform: rotate(90deg); }
+#history .held { margin: 4px 0 6px 28px; display: grid; gap: 6px; }
+#history .held > div { padding: 7px 10px; border-radius: 6px; background: color-mix(in srgb, var(--paper) 70%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+#history .held .is-pin::before { content: '💬 '; }
+#history .held .is-section { font-weight: 650; background: none; padding: 2px 2px 0; }
+#history .held img { display: block; max-width: 100%; max-height: 160px; border-radius: 4px; }
+#history-open { display: grid; place-items: center; } #history-open svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #search-open { display: grid; place-items: center; } #search-open svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .pin.item.is-busy .needle { filter: drop-shadow(0 0 2px var(--who)) drop-shadow(0 0 1px var(--who)); }
 .item > .who { position: absolute; left: 0; bottom: 100%; margin-bottom: calc(6px * var(--s)); transform-origin: bottom left; transform: scale(var(--s)); white-space: nowrap; font: 600 12px/22px system-ui, sans-serif; padding: 0 9px; border-radius: 11px; background: var(--who); color: #fff; pointer-events: none; z-index: 3; }

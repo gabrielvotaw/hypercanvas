@@ -299,7 +299,10 @@ function buildPin(el, id) {
   tag('div', 'words', bubble).dataset.hint = 'Write a comment';
   const foot = tag('div', 'foot', bubble);
   tag('span', 'by', foot);
-  const resolve = tag('button', 'resolve', foot), bin = tag('button', '', foot);
+  const resolve = tag('button', 'resolve', foot), put = tag('button', '', foot), bin = tag('button', '', foot);
+  put.textContent = 'Settle';
+  put.title = 'Put it away in History, with what answers it';
+  put.onclick = () => { stopEditing(); settleThread([id]); };
   resolve.onclick = () => { stopEditing(); const i = items.get(id); if (i) change([{ op: 'patch', id, set: { open: i.open ? null : true } }]); };
   bin.textContent = 'Delete';
   bin.onclick = () => { stopEditing(); if (items.has(id)) remove([id]); };
@@ -515,11 +518,12 @@ function bounds(ids) {
   const x = Math.min(...r.map((b) => b.x)), y = Math.min(...r.map((b) => b.y));
   return { x, y, w: Math.max(...r.map((b) => b.x + b.w)) - x, h: Math.max(...r.map((b) => b.y + b.h)) - y };
 }
-function fit(ids = items.keys()) {
-  const b = bounds(ids);
-  if (!b) return setView(innerWidth / 2, innerHeight / 2, 1);
-  const k = Math.min(1.25, (innerWidth - 120) / b.w, (innerHeight - 190) / b.h);
-  setView(innerWidth / 2 - (b.x + b.w / 2) * k, innerHeight / 2 - 10 - (b.y + b.h / 2) * k, k);
+/** Shows `ids` whole, in the window left of `right` pixels taken by a panel. */
+function fit(ids = items.keys(), right = 0) {
+  const b = bounds(ids), wide = innerWidth - right;
+  if (!b) return setView(wide / 2, innerHeight / 2, 1);
+  const k = Math.min(1.25, (wide - 120) / b.w, (innerHeight - 190) / b.h);
+  setView(wide / 2 - (b.x + b.w / 2) * k, innerHeight / 2 - 10 - (b.y + b.h / 2) * k, k);
 }
 board.addEventListener('wheel', (e) => {
   e.preventDefault();
@@ -1080,6 +1084,7 @@ function renderActions() {
   if (one?.type === 'arrow') buttons.push([one.straight ? 'Make curved' : 'Make straight', () => change([{ op: 'patch', id: one.id, set: { straight: one.straight ? null : true } }])]);
   if (one && !isLine(one)) buttons.push(['Bring to front', () => change([{ op: 'patch', id: one.id, set: { z: Date.now() } }])]);
   if (one) buttons.push(['Copy ID', () => copy(one.id, `Copied ${one.id}. Give it to an agent to point at this.`)]);
+  if (list.some((i) => !isLine(i))) buttons.push(['Settle', () => settleThread(selected)]);
   if (list.length) buttons.push(['Delete', () => remove(selected)]);
   const shown = editing || !list.length ? '' : `${list.map((i) => i.id)}|${buttons.map((b) => b[0])}`;
   if (shown !== actionsFor) {
@@ -1215,6 +1220,125 @@ searchBox.querySelector('.close').onclick = closeSearch;
 $('#search-open').onclick = openSearch;
 $('#search-open').title = `Find on this board (${mac ? '⌘' : 'Ctrl+'}F)`;
 
+// ---------------------------------------------------------------- history
+
+const historyBox = $('#history'), historyList = $('#history .list');
+let historyTab = 'changes', historyData = null;
+
+/** Puts what is selected away from the board, with what belongs with it. It can come back from History. */
+async function settleThread(ids) {
+  ids = [...ids].filter((id) => items.has(id));
+  if (!ids.length || taken(ids)) return;
+  stopEditing();
+  for (let n = 0; queue.length && n < 100; n++) await new Promise((r) => setTimeout(r, 50)); // what we changed is saved first
+  try {
+    await api('settle', JSON.stringify({ ids, by: me }));
+    selected.clear();
+    render();
+    toast('Settled. It is in History, where you can read it and bring it back.');
+  } catch (err) { toast(`That wasn't settled: ${err.message}.`); }
+}
+
+async function openHistory() {
+  historyBox.hidden = false;
+  historyBox.querySelector(`[data-tab=${historyTab}]`).focus();
+  await loadHistory();
+}
+async function loadHistory() {
+  if (historyBox.hidden) return;
+  try { historyData = await (await fetch(`${base}/history`, { cache: 'no-store' })).json(); } catch { return; }
+  drawHistory();
+}
+const ago = (at) => {
+  const m = Math.round((Date.now() - at) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 60 * 24 ? `${Math.round(m / 60)} h ago` : new Date(at).toLocaleDateString();
+};
+function drawHistory() {
+  for (const b of historyBox.querySelectorAll('[role=tab]')) b.setAttribute('aria-selected', b.dataset.tab === historyTab);
+  if (!historyData) return;
+  const scroll = historyList.scrollTop, open = new Set([...historyList.querySelectorAll('details[open]')].map((d) => d.dataset.id));
+  historyList.replaceChildren();
+  const none = (text) => { tag('p', 'none', historyList).textContent = text; };
+  if (historyTab === 'changes') {
+    if (!historyData.changes.length) none('Nothing yet. What agents change on this board shows up here, and you can undo it.');
+    for (const c of historyData.changes) {
+      const row = tag('div', `entry${c.undone ? ' undone' : ''}`, historyList);
+      const what = tag('button', 'what', row);
+      what.title = 'Show it on the board';
+      tag('b', '', what).textContent = c.who;
+      tag('span', 'act', what).textContent = ` ${c.what}`;
+      tag('small', '', what).textContent = c.undone ? `${ago(c.at)} · undone` : ago(c.at);
+      what.onclick = () => showOnBoard(c.ids);
+      const b = tag('button', 'do', row);
+      b.textContent = c.undone ? 'Redo' : 'Undo';
+      b.onclick = () => revert(c, b);
+    }
+  } else {
+    if (!historyData.settled.length) none('Nothing settled yet. Select a finished thread and press Settle to put it away here, instead of deleting it.');
+    for (const t of historyData.settled) {
+      const row = tag('details', '', historyList), sum = tag('summary', '', row), what = tag('span', 'what', sum);
+      row.dataset.id = t.id;
+      row.open = open.has(t.id);
+      what.append(t.title);
+      const count = t.items.filter((i) => !isLine(i)).length;
+      tag('small', '', what).textContent = [t.by, ago(t.at), `${count} ${count === 1 ? 'thing' : 'things'}`].filter(Boolean).join(' · ');
+      const b = tag('button', 'do', sum);
+      b.textContent = 'Bring back';
+      b.title = 'Put it back on the board where it was';
+      b.onclick = (e) => { e.preventDefault(); bringBack(t, b); };
+      const held = tag('div', 'held', row);
+      const order = (i) => [i.type === 'section' ? 0 : 1, Math.round(i.y / 160), i.x];
+      const sorted = t.items.filter((i) => !isLine(i)).sort((a, c) => { const [x, y] = [order(a), order(c)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
+      for (const i of sorted) {
+        const el = tag('div', `is-${i.type}`, held); // not the board's own classes
+        if (i.type === 'image' && !/\.(mp4|webm)$/.test(i.asset)) { const img = tag('img', '', el); img.src = `${base}/assets/${i.asset}`; img.alt = i.text ?? ''; img.loading = 'lazy'; }
+        const words = i.type === 'link' ? [i.text, i.url].filter(Boolean).join('\n') : i.text || { image: /\.(mp4|webm)$/.test(i.asset ?? '') ? 'A video' : '', audio: 'A sound' }[i.type] || '';
+        if (words) el.append(words);
+        const about = [i.by, { like: 'liked', no: 'crossed out', lock: 'locked in' }[i.mark]].filter(Boolean).join(' · ');
+        if (about) tag('small', '', el).textContent = about;
+      }
+    }
+  }
+  historyList.scrollTop = scroll;
+}
+async function revert(c, b) {
+  b.disabled = true;
+  try {
+    const { kept } = await api(c.undone ? 'redo' : 'undo', JSON.stringify({ id: c.id }));
+    const said = c.undone ? 'Done again' : 'Undone';
+    toast(kept.length ? `${said}, except for ${kept.join('; ')}.` : `${said}.`);
+  } catch (err) { toast(`That didn't work: ${err.message}.`); }
+  loadHistory();
+}
+async function bringBack(t, b) {
+  b.disabled = true;
+  try {
+    const { back } = await api('restore', JSON.stringify({ id: t.id }));
+    for (let n = 0; n < 40 && back.some((id) => !items.has(id)); n++) await new Promise((r) => setTimeout(r, 25));
+    showOnBoard(back, true);
+    toast('Back on the board, where it was.');
+  } catch (err) { toast(`That didn't come back: ${err.message}.`); }
+  loadHistory();
+}
+/** Selects what is still on the board of `ids`, and shows it. */
+function showOnBoard(ids, quiet) {
+  const here = ids.filter((id) => items.has(id) && !isLine(items.get(id)));
+  if (!here.length) return quiet || toast('That is not on the board any more.');
+  const main = here.filter((id) => items.get(id).type !== 'section');
+  selected.clear();
+  for (const id of main.length ? main : here) selected.add(id);
+  autoFit = false;
+  render();
+  const right = historyBox.hidden ? 0 : innerWidth - historyBox.getBoundingClientRect().left;
+  if (innerWidth - right < 320) historyBox.hidden = true; // a phone: the panel covers the board
+  fit(selected, historyBox.hidden ? 0 : right);
+}
+$('#history-open').onclick = () => (historyBox.hidden ? openHistory() : (historyBox.hidden = true));
+historyBox.querySelector('.close').onclick = () => { historyBox.hidden = true; board.focus(); };
+for (const b of historyBox.querySelectorAll('[role=tab]')) b.onclick = () => { historyTab = b.dataset.tab; drawHistory(); };
+historyBox.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); historyBox.hidden = true; board.focus(); } };
+setInterval(() => { if (!historyBox.hidden) drawHistory(); }, 60_000); // "2 min ago" moves on
+
 // ---------------------------------------------------------------- open marks
 
 let lastOpen = null;
@@ -1282,6 +1406,7 @@ events.onopen = () => { setConnected(true); load(); };
 events.onerror = () => setConnected(false);
 events.addEventListener('items', (e) => receive(JSON.parse(e.data)));
 events.addEventListener('name', (e) => showName(JSON.parse(e.data)));
+events.addEventListener('history', () => loadHistory());
 events.addEventListener('busy', (e) => {
   others.clear();
   for (const p of JSON.parse(e.data)) if (p.page !== page) for (const id of p.ids) others.set(id, p);
