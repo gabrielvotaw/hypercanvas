@@ -638,6 +638,31 @@ test('a thread is settled with its answers and comments, and comes back where it
   assert.equal(board.history().settled.length, 0);
 
   // An agent can settle a comment and its answer, which said what it answered.
-  assert.match(await agent('/settle/pin-1', ''), /"The blue one\?" settled, with 1 thing/);
+  assert.match(await agent('/settle/pin-1', ''), /"The blue one\?" settled, with 1 thing.*unsettle\//);
   assert.ok(!board.items.has(pinAnswer));
+});
+
+test('an agent can bring back a settled thread, likes and locks too', async (t) => {
+  const { board, agent, post, base } = await site(t);
+  await board.apply([
+    note('note-1', 'Logo A', { x: 0, y: 0, mark: 'lock' }),
+    note('note-2', 'Logo B', { x: 300, y: 0, mark: 'like' }),
+    { op: 'put', item: { id: 'arrow-1', type: 'arrow', from: 'note-1', to: 'note-2' } },
+  ]);
+  const shape = (id) => { const { updatedAt, ...i } = board.items.get(id); return i; };
+  const was = ['note-1', 'note-2', 'arrow-1'].map(shape);
+  await agent('/settle/note-1', '');
+  await agent('/settle/note-2', '');
+  assert.equal(board.all().length, 0, 'both went, with the arrow between them');
+  const [second, first] = board.history().settled;
+  assert.match(await agent('/settled'), new RegExp(`^${second.id}  Logo B  \\[settled[^]*\n\n${first.id}  Logo A  \\[settled`));
+
+  // By the ID of what was settled, the one an agent is likely to have.
+  assert.equal(await agent('/unsettle/note-2', ''), '"Logo B" is back where it was: note-2.\n');
+  assert.equal(await agent(`/unsettle/${first.id}`, ''), '"Logo A" is back where it was: note-1.\n');
+  assert.deepEqual(['note-1', 'note-2', 'arrow-1'].map(shape), was, 'locked and liked, with the arrow between them');
+  assert.equal(board.history().settled.length, 0);
+  assert.equal(await agent('/unsettle/note-1', ''), 'note-1 is on the board already.\n');
+  assert.match(await agent('/unsettle/nope', ''), /nothing settled has the id nope/);
+  assert.equal((await post(`${base}/agent/unsettle/nope`, '')).status, 404);
 });

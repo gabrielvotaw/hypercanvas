@@ -21,7 +21,7 @@ curl -s "$BOARD/show/ID"            one item in full, and what it is connected t
 curl -s "$BOARD/find?q=launch+plan" what has all of these words, in any order (or was written by
                                     someone with that name). Cheaper than ls on a big board.
 curl -s "$BOARD/settled"            threads people put away when they were done. Read it for what
-                                    was decided before.
+                                    was decided before. Each starts with its own ID.
 Images, videos and sounds are listed as links. Download the ones that matter and look at them.
 
 ## Write
@@ -36,6 +36,8 @@ curl -s -X POST "$BOARD/done/ID"    for feedback that needs no answer
 curl -s -X POST "$BOARD/connect/ID/ID"    draw an arrow
 curl -s -X POST "$BOARD/settle/ID"  put a finished thread away, with its comments and answers.
                                     Only when the person asks: it leaves the board.
+curl -s -X POST "$BOARD/unsettle/ID"    bring a settled thread back where it was, likes and locks
+                                    too. ID is the thread's, or that of anything in it.
 Options for add and reply: near=ID, from=ID (adds an arrow), at=X,Y, caption=..., heading=1.
 Add as=YOUR-NAME to what you add, so people can see who wrote it.
 
@@ -78,9 +80,9 @@ export async function agent(board, url, { method, parts, query, body }) {
   const [command = '', a, b] = parts;
   const writing = method === 'POST';
   const signature = oneLine(query.get('as'), 60) || 'Agent';
-  const run = { '': () => guide(board, url), ls, show, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle }[command];
+  const run = { '': () => guide(board, url), ls, show, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle, unsettle }[command];
   if (!run) throw new NotFound(`there is no "${command}". See ${url}/agent`);
-  if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy', 'settle'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
+  if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy', 'settle', 'unsettle'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
   return run();
 
   function need(id) {
@@ -300,13 +302,25 @@ export async function agent(board, url, { method, parts, query, body }) {
     const item = need(a);
     free(board.threadOf([a]).map((i) => i.id));
     const record = await board.settle([a], signature);
-    return `${label(item)} settled, with ${record.items.length - 1} ${record.items.length === 2 ? 'thing' : 'things'} that went with it. People can bring it back from History on the board.\n`;
+    return `${label(item)} settled, with ${record.items.length - 1} ${record.items.length === 2 ? 'thing' : 'things'} that went with it. People can bring it back from History on the board, and you with unsettle/${record.id}.\n`;
+  }
+
+  /** Brings a settled thread back where it was, as it was. `a` is the thread's id or that of anything in it. */
+  async function unsettle() {
+    const record = board.settled.find((t) => t.id === a) ?? board.settled.find((t) => t.items.some((i) => i.id === a));
+    if (!record) {
+      if (board.items.has(a)) return `${a} is on the board already.\n`;
+      throw new NotFound(`nothing settled has the id ${a}. See ${url}/agent/settled`);
+    }
+    const back = await board.restore(record.id);
+    const things = back.filter((id) => board.items.get(id)?.type !== 'arrow');
+    return `"${record.title}" is back where it was: ${things.join(', ')}.\n`;
   }
 
   function settled() {
     if (!board.settled.length) return 'Nothing has been settled yet.\n';
     return `${board.settled.map((t) => [
-      `${t.title}  [settled ${new Date(t.at).toISOString().slice(0, 10)}${t.by ? ` by ${t.by}` : ''}]`,
+      `${t.id}  ${t.title}  [settled ${new Date(t.at).toISOString().slice(0, 10)}${t.by ? ` by ${t.by}` : ''}]`,
       ...inReadingOrder(t.items.filter((i) => i.type !== 'arrow')).map((i) => `  ${line(url, i)}`),
     ].join('\n')).join('\n\n')}\n`;
   }
