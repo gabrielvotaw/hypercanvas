@@ -47,6 +47,7 @@ Images, videos and sounds can be up to 25 MB each, and 500 MB per board. Back up
 | Add sounds | Drop MP3, M4A, WAV, OGG or FLAC files. Click the waveform to jump around |
 | Add a link or text | Paste it |
 | Note, heading, arrow, draw | `N`, `T`, `A`, `D` |
+| Group things in a section | `S`, then drag a frame around them. Or select them and press **Make a section** |
 | Circle what you like | `O`, then drag around it. Around a detail, the circle stays as a drawing |
 | Like, cross out, lock in | Select it and press `L`, `X` or `K` |
 | Pin a comment | `C`, then click the spot. Resolved comments fold into a badge like `1 ✓` |
@@ -57,8 +58,20 @@ Images, videos and sounds can be up to 25 MB each, and 500 MB per board. Back up
 | Show everything, show selection | `Shift` + `1`, `Shift` + `2` |
 
 Notes from people are mint and handwritten. Notes from agents are lavender, and what they add has a ✦.
-Locked items can't be moved, edited or deleted until someone unlocks them. Sound only plays for the person who
+A section holds whatever has its middle inside it. Drag a section by its title to move everything in it.
+It grows when what it holds reaches its edge, and pushes whatever it grows into out of the way, whole
+sections at a time. When the thing holding out an edge leaves, moves in or is deleted, that edge
+comes back in. Room nothing filled is left alone, and so is what it pushed. To close every gap, select
+the section and press **Tidy**: what it holds goes in rows, in the order it reads, and the section closes
+in around it. Deleting a section keeps what was in it.
+
+Locked items can't be moved, edited or deleted until someone unlocks them, but they travel with their
+section, and agents can still file them into one. Sound only plays for the person who
 pressed play, and one thing plays at a time.
+
+While someone writes in or moves something, everyone else sees their name on it, and it can't be moved,
+rewritten or deleted until they are done, by people or by agents. Nothing else is pushed into it to make room
+either. Add your name at the top so people know who it is.
 
 If two people change the same item at once, both changes are kept. If they rewrite the same words, the
 other version is kept as a note beside it.
@@ -84,6 +97,7 @@ counted in the top left. Click the count to jump through them.
 | `src/images.js` | Checks and measures images, videos and sounds |
 | `public/app.js` | The canvas |
 | `public/geometry.js` | The shapes of arrows and drawings |
+| `public/sections.js` | What sections hold, how they grow and make room. The server uses it too |
 | `public/home.js` | The home page |
 
 `npm test` runs the tests. The handwriting is [Shantell Sans](https://github.com/arrowtype/shantell-sans),

@@ -39,11 +39,22 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.4px); }
 #board[data-tool=hand], #board.space { cursor: grab; }
 #board.panning { cursor: grabbing; }
-#board:is([data-tool=note], [data-tool=pin], [data-tool=circle], [data-tool=heading], [data-tool=arrow], [data-tool=draw]) { cursor: crosshair; }
+#board:is([data-tool=note], [data-tool=section], [data-tool=pin], [data-tool=circle], [data-tool=heading], [data-tool=arrow], [data-tool=draw]) { cursor: crosshair; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #world.moving { will-change: transform; }
 #lines, #ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 #marquee { position: absolute; border: 1px solid var(--select); background: color-mix(in srgb, var(--select) 12%, transparent); pointer-events: none; }
+
+/* Sections lie under everything else. Only the title takes clicks, so selecting and
+   drawing work as usual inside one. */
+#sections { position: absolute; left: 0; top: 0; z-index: 0; }
+.section { border-radius: 16px; background: color-mix(in srgb, var(--panel) 50%, transparent); box-shadow: inset 0 0 0 1.5px var(--edge); pointer-events: none; }
+.section .label { position: absolute; left: 12px; top: 10px; max-width: calc(100% - 24px); padding: 4px 10px; border-radius: 8px; pointer-events: auto; font-size: 19px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#board[data-tool=select]:not(.space) .section .label:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); cursor: grab; }
+.section .words { min-height: 0; white-space: nowrap; }
+.section .words:empty::before { content: 'Untitled section'; } .section.editing .words:empty::before { content: attr(data-hint); }
+.section.agent .words:not(:empty)::before { content: '✦ '; color: var(--agent-line); }
+.section .grip { pointer-events: auto; }
 
 /* Its own layer, so drawings stay on top of images. */
 #items { position: absolute; left: 0; top: 0; z-index: 0; }
@@ -204,3 +215,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   #tools button { width: 37px; height: 42px; } #tools i { margin: 6px 1px; }
 
 }
+
+/* Someone else is writing in this or moving it: their colour around it, and their name. */
+.item.is-busy:not(.pin) { outline: calc(2px * var(--s)) dashed var(--who); outline-offset: calc(4px * var(--s)); }
+.pin.item.is-busy .needle { filter: drop-shadow(0 0 2px var(--who)) drop-shadow(0 0 1px var(--who)); }
+.item > .who { position: absolute; left: 0; bottom: 100%; margin-bottom: calc(6px * var(--s)); transform-origin: bottom left; transform: scale(var(--s)); white-space: nowrap; font: 600 12px/22px system-ui, sans-serif; padding: 0 9px; border-radius: 11px; background: var(--who); color: #fff; pointer-events: none; z-index: 3; }
+.item > .who::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: busy 1.2s ease-in-out infinite; }
+@keyframes busy { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .item > .who::before { animation: none; } }
+.pin.item > .who { left: 12px; transform: translateX(-50%); } /* a pin is drawn at the same size at every zoom already */

@@ -1,8 +1,9 @@
 import { arrowPath, ellipse, round, strokePath } from './geometry.js';
+import { HEAD, PAD, canHold, inside, sectionFor, settle as makeRoom, smallest, tidied } from './sections.js';
 
 const $ = (sel) => document.querySelector(sel);
 const SVG = 'http://www.w3.org/2000/svg';
-const board = $('#board'), world = $('#world'), layer = $('#items'), pinLayer = $('#pins'), lines = $('#lines'), ink = $('#ink');
+const board = $('#board'), world = $('#world'), layer = $('#items'), sectionLayer = $('#sections'), pinLayer = $('#pins'), lines = $('#lines'), ink = $('#ink');
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 const items = new Map();   // id -> item, as shown
@@ -45,21 +46,46 @@ function inverse(op) {
   if (op.op === 'del') return { op: 'put', item: strip(before) };
   return { op: 'patch', id: op.id, set: Object.fromEntries(Object.keys(op.set).map((k) => [k, before[k] ?? null])) };
 }
-/** Every change goes through here: show it, remember how to undo it, save it. */
-function change(ops, { undo = true } = {}) {
+/**
+ * Every change goes through here: show it, remember how to undo it, save it. Then sections
+ * grow around what they hold and make room, as part of the same change.
+ * from: section id -> the box it grew from, for sections that are new.
+ */
+function change(ops, { undo = true, fit = true, from } = {}) {
   if (!ops.length) return;
+  const was = fit && new Map([...items.values()].filter((i) => i.type === 'section').map((s) => [s.id, { x: s.x, y: s.y, w: s.w, h: s.h }]));
+  if (was && from) for (const [id, b] of from) was.set(id, b);
+  const held = new Map(); // what each section held before, so it can shrink when things leave
+  if (fit) for (const i of items.values()) if (canHold(i) && was.has(i.in)) held.set(i.in, [...held.get(i.in) ?? [], boxOf(i)]);
   const back = [];
   for (const op of ops) { const inv = inverse(op); if (inv) back.unshift(inv); applyLocal(op); }
+  belong(ops);
   if (undo) { undoStack.push(back); redoStack.length = 0; if (undoStack.length > 200) undoStack.shift(); }
   queue.push(...ops);
   flush();
   render();
+  if (fit) {
+    const room = [...makeRoom(items.values(), boxOf, { before: was, held, still: new Set(others.keys()) })].map(([id, set]) => ({ op: 'patch', id, set }));
+    if (room.length) back.unshift(...change(room, { undo: false, fit: false }));
+  }
   return back;
+}
+/** Whatever lands with its middle in a section is in it, and whatever leaves is not. */
+function belong(ops) {
+  const sections = [...items.values()].filter((i) => i.type === 'section');
+  for (const op of ops) {
+    const item = op.op !== 'del' && items.get(op.item?.id ?? op.id);
+    if (!canHold(item) || (op.op === 'patch' && !['x', 'y', 'w', 'h', 'in'].some((k) => k in op.set))) continue;
+    const want = sectionFor(sections, boxOf(item), item.in) ?? null;
+    if ((item.in ?? null) === want) continue;
+    if (want) item.in = want; else delete item.in;
+    if (op.op === 'put') { if (want) op.item.in = want; else delete op.item.in; } else op.set.in = want;
+  }
 }
 function step(from, to) {
   const ops = from.pop();
   if (!ops) return;
-  to.push(change(ops, { undo: false }));
+  to.push(change(ops, { undo: false, fit: false })); // the steps already hold how sections grew or shrank
 }
 async function api(path, body, type = 'application/json') {
   const res = await fetch(`${base}/${path}`, { method: 'POST', headers: { 'content-type': type }, body });
@@ -107,6 +133,45 @@ function release() {
   if (touched) { render(); if (autoFit) fit(); }
 }
 
+// ---------------------------------------------------------------- who is busy with what
+
+// Everyone sees what the others are writing in or moving, and nobody can move, rewrite or
+// delete it until they are done. Nothing of this is saved: pages say it again every few
+// seconds while it is true, and the server forgets a page that stops.
+const page = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+const others = new Map(); // item id -> { page, name, doing } for what other people have in hand
+let told = '', toldAt = 0;
+function myBusy() {
+  if (editing && editing !== draft) return { doing: 'writing', ids: [editing] }; // a draft is not on the board yet
+  if ((gesture?.kind === 'move' || gesture?.kind === 'resize') && gesture.moved) return { doing: 'moving', ids: [...gesture.ids] };
+  return { ids: [] };
+}
+function announce() {
+  const now = myBusy(), key = JSON.stringify([now.doing, now.ids, me]);
+  if (key === told && (!now.ids.length || Date.now() - toldAt < 3000)) return;
+  told = key; toldAt = Date.now();
+  fetch(`${base}/busy`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page, name: me, ...now }), keepalive: true }).catch(() => {});
+}
+/** Someone else who is writing in or moving one of `ids`, if anyone. */
+function inUse(ids) { for (const id of ids) if (others.has(id)) return others.get(id); }
+/** Says so, if someone else has one of `ids` in hand, and tells whether they do. */
+function taken(ids) {
+  const who = inUse(ids);
+  if (who) toast(`${who.name || 'Someone'} is ${who.doing === 'writing' ? 'writing in' : 'moving'} this. Wait until they are done.`);
+  return !!who;
+}
+const hue = (text) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+function showWho(el, id) {
+  const who = others.get(id);
+  el.classList.toggle('is-busy', !!who);
+  let label = el.querySelector(':scope > .who');
+  if (!who) { if (label) label.hidden = true; return; }
+  label ??= tag('div', 'who', el);
+  label.hidden = false;
+  label.textContent = `${who.name || 'Someone'} is ${who.doing}`;
+  el.style.setProperty('--who', `hsl(${hue(who.page)} 70% 45%)`);
+}
+
 // ---------------------------------------------------------------- drawing the board
 
 const resolved = new Map();   // item id -> how many resolved pins it has
@@ -119,14 +184,12 @@ function render() {
   stacking = new Map(visible.sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((i, n) => [i.id, n + 1]));
   resolved.clear();
   for (const i of items.values()) if (i.type === 'pin' && i.on && !i.open) resolved.set(i.on, (resolved.get(i.on) ?? 0) + 1);
-  for (const [id, el] of els) if (!items.has(id)) {
-    const v = el.querySelector('video'); if (v) onScreen.unobserve(v);
-    el.querySelector('audio')?.pause();
-    el.remove(); els.delete(id);
-  }
+  for (const [id, el] of els) if (!items.has(id)) unbuild(id, el);
   for (const item of items.values()) {
     let el = els.get(item.id);
-    if (!el) { el = build(item); els.set(item.id, el); }
+    // A picture, video or sound swapped for another one is built again around the new file.
+    if (el && el.built !== builtFor(item)) { unbuild(item.id, el); el = null; }
+    if (!el) { el = build(item); el.built = builtFor(item); els.set(item.id, el); }
     if (!isLine(item)) paint(el, item);
   }
   measure();
@@ -170,6 +233,13 @@ const onScreen = new IntersectionObserver((seen) => {
   }
 });
 
+const builtFor = (item) => `${item.type} ${item.asset ?? ''}`;
+function unbuild(id, el) {
+  const v = el.querySelector('video'); if (v) { onScreen.unobserve(v); v.removeAttribute('src'); v.load(); }
+  const a = el.querySelector('audio'); if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+  el.remove(); els.delete(id);
+}
+
 function tag(name, cls, parent) {
   const el = document.createElement(name);
   if (cls) el.className = cls;
@@ -188,7 +258,7 @@ function build(item) {
     (item.type === 'arrow' ? lines : ink).append(g);
     return g;
   }
-  const el = tag('div', '', item.type === 'pin' ? pinLayer : layer);
+  const el = tag('div', '', { pin: pinLayer, section: sectionLayer }[item.type] ?? layer);
   el.dataset.id = item.id;
   if (item.type === 'pin') return buildPin(el, item.id);
   const frame = item.type === 'image' ? tag('div', 'frame', el) : el;
@@ -199,8 +269,9 @@ function build(item) {
     if (video) { media.loop = media.muted = media.playsInline = true; media.preload = 'metadata'; onScreen.observe(media); soundButton(frame, media); } else { media.draggable = false; media.decoding = 'async'; }
   }
   if (item.type === 'audio') buildPlayer(el, item);
+  if (item.type === 'section') tag('div', 'words', tag('div', 'label', el)); // the title is the handle
   const words = el.querySelector('.words') ?? tag('div', 'words', el);
-  words.dataset.hint = { image: 'Add a caption', audio: 'Add a title', link: '', note: 'Write something', heading: 'Heading' }[item.type];
+  words.dataset.hint = { image: 'Add a caption', audio: 'Add a title', section: 'Name this section', link: '', note: 'Write something', heading: 'Heading' }[item.type];
   if (item.type === 'link') tag('div', 'url', el);
   if (item.type === 'note') { const foot = tag('div', 'foot', el); tag('span', 'by', foot); tag('span', 'waiting', foot).textContent = 'Waiting for agent'; }
   tag('div', 'mark', frame);
@@ -231,12 +302,14 @@ function paint(el, item) {
   el.style.transform = `translate(${item.x}px, ${item.y}px)`;
   el.style.zIndex = stacking.get(item.id) ?? 0;
   if (item.type !== 'heading') el.style.width = `${item.w ?? 240}px`;
+  if (item.type === 'section') el.style.height = `${item.h}px`;
   const words = el.querySelector('.words');
   if (editing !== item.id) {
     const text = item.text || (item.type === 'link' ? hostOf(item.url) : '');
     if (words.textContent !== text) words.textContent = text;
   }
   if (item.type === 'heading') words.style.fontSize = `${item.size ?? 40}px`;
+  showWho(el, item.id);
   if (item.type === 'image') {
     const media = el.querySelector('img, video');
     media.style.aspectRatio = `${item.w} / ${item.h}`;
@@ -260,6 +333,7 @@ function paintPin(el, item, sel) {
   if (editing !== item.id && words.textContent !== (item.text ?? '')) words.textContent = item.text ?? '';
   el.querySelector('.by').textContent = item.by ?? '';
   el.querySelector('.resolve').textContent = item.open ? 'Resolve' : 'Reopen';
+  showWho(el, item.id);
 }
 
 // ---------------------------------------------------------------- sound
@@ -377,6 +451,7 @@ function buildPlayer(el, item) {
 
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 
+const boxOf = (i) => ({ x: i.x, y: i.y, w: sizes.get(i.id)?.w ?? i.w ?? 240, h: sizes.get(i.id)?.h ?? i.h ?? 100 });
 function rect(id) {
   const item = items.get(id), size = item.type === 'draw' ? item : sizes.get(id);
   return { x: item.x, y: item.y, w: size?.w ?? 0, h: size?.h ?? 0 };
@@ -461,8 +536,10 @@ function drawMap() {
     const ox = (map.width - (x1 - x0) * k) / 2 - x0 * k, oy = (map.height - (y1 - y0) * k) / 2 - y0 * k;
     mapArea = { k, ox, oy };
     const css = getComputedStyle(document.documentElement), c = (n) => css.getPropertyValue(n);
+    mapCtx.strokeStyle = c('--line'); mapCtx.lineWidth = 1.5;
+    for (const i of items.values()) if (i.type === 'section') mapCtx.strokeRect(i.x * k + ox, i.y * k + oy, i.w * k, i.h * k);
     for (const i of items.values()) {
-      if (isLine(i) || i.type === 'pin') continue;
+      if (isLine(i) || i.type === 'pin' || i.type === 'section') continue;
       const r = rect(i.id);
       mapCtx.fillStyle = i.type === 'note' ? c(i.agent ? '--agent-edge' : '--person-edge') : c('--line');
       mapCtx.fillRect(r.x * k + ox, r.y * k + oy, Math.max(2, r.w * k), Math.max(2, r.h * k));
@@ -494,6 +571,7 @@ const TOOLS = [
   ['circle', 'Circle what you like', 'O', 'M12 5.5c5 0 9 2.9 9 6.5s-4 6.5-9 6.5-9-2.9-9-6.5 4-6.5 9-6.5z'],
   ['note', 'Note', 'N', 'M4 4h16v11l-5 5H4zM15 20v-5h5'],
   ['heading', 'Heading', 'T', 'M5 6V4h14v2M12 4v16M9 20h6'],
+  ['section', 'Section', 'S', 'M3.5 4.5h17v15h-17zM6.5 8.5h6'],
   ['arrow', 'Arrow', 'A', 'M5 19L19 5M10 5h9v9'],
   ['image', 'Image, video or sound', 'I', 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01'],
 ];
@@ -538,6 +616,7 @@ board.addEventListener('pointerdown', (e) => {
   if (tool === 'pin') { e.preventDefault(); gesture = { ...start, kind: 'place', on: id }; return; }
   if (tool === 'circle') { gesture = { ...start, kind: 'circle', on: id, el: ghost('lasso', ink, 'draw') }; return; }
   if (tool === 'note' || tool === 'heading') { e.preventDefault(); gesture = { ...start, kind: 'place' }; return; }
+  if (tool === 'section') { e.preventDefault(); gesture = { ...start, kind: 'frame' }; return; }
   if (tool === 'draw') { gesture = { ...start, kind: 'draw', points: [p] }; gesture.el = ghost('stroke', ink, 'draw'); return; }
   if (tool === 'arrow') {
     if (!id) return toast('Arrows connect two things. Drag from one to the other.');
@@ -545,6 +624,7 @@ board.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.target.classList.contains('grip')) {
+    if (taken([id])) return;
     gesture = { ...start, kind: 'resize', id, ids: new Set([id]), before: { ...items.get(id) }, size: rect(id) };
     return;
   }
@@ -559,13 +639,18 @@ board.addEventListener('pointerdown', (e) => {
   render();
   if (!selected.has(id)) return;
   const ids = movable(selected);
+  if (inUse(ids)) { gesture = { ...start, kind: 'taken', ids }; return; } // says so once it is dragged
   if (!ids.size && items.get(id).mark === 'lock') { gesture = { ...start, kind: 'stuck', id }; return; }
   gesture = { ...start, kind: 'move', id, was, ids, before: new Map([...ids].map((i) => [i, { x: items.get(i).x, y: items.get(i).y }])) };
 });
 
-/** What really moves: no arrows or locked items, but pins go along with what they are on. */
+/**
+ * What really moves: no arrows or locked items. What a section holds goes with it, locked or
+ * not, and pins go along with what they are on.
+ */
 function movable(ids) {
   const out = new Set([...ids].filter((id) => items.get(id).type !== 'arrow' && items.get(id).mark !== 'lock'));
+  for (const i of items.values()) if (canHold(i) && items.get(i.in)?.type === 'section' && out.has(i.in)) out.add(i.id);
   for (const i of items.values()) if (i.type === 'pin' && out.has(i.on)) out.add(i.id);
   return out;
 }
@@ -601,13 +686,15 @@ board.addEventListener('pointermove', (e) => {
   g.moved = true;
   const p = toWorld(e.clientX, e.clientY), dx = dsx / view.k, dy = dsy / view.k;
 
+  if ((g.kind === 'move' || g.kind === 'resize') && !g.told) { g.told = true; announce(); }
   if (g.kind === 'stuck') { gesture = null; toast('This is locked in. Unlock it to move it.'); }
+  else if (g.kind === 'taken') { gesture = null; taken(g.ids); }
   else if (g.kind === 'circle') g.el.setAttribute('d', ellipse(g.p, p));
   else if (g.kind === 'pan') setView(g.vx + dsx, g.vy + dsy, view.k);
   else if (g.kind === 'move') {
     for (const [id, b] of g.before) if (items.has(id)) Object.assign(items.get(id), { x: round(b.x + dx), y: round(b.y + dy) });
     reposition(g.ids);
-  } else if (g.kind === 'resize') { Object.assign(items.get(g.id), resized(g, dx)); render(); }
+  } else if (g.kind === 'resize') { Object.assign(items.get(g.id), resized(g, dx, dy)); render(); }
   else if (g.kind === 'draw') {
     for (const c of e.getCoalescedEvents?.() ?? [e]) {
       const q = toWorld(c.clientX, c.clientY), l = g.points.at(-1);
@@ -617,23 +704,31 @@ board.addEventListener('pointermove', (e) => {
   } else if (g.kind === 'arrow') {
     const to = under(e, g.from); // show the real curve once it is over something
     g.el.setAttribute('d', arrowPath(rect(g.from), to ? rect(to) : { ...p, w: 0, h: 0 }).shaft);
-  } else if (g.kind === 'marquee') {
+  } else if (g.kind === 'marquee' || g.kind === 'frame') {
     const a = { x: Math.min(g.p.x, p.x), y: Math.min(g.p.y, p.y), w: Math.abs(p.x - g.p.x), h: Math.abs(p.y - g.p.y) };
     const m = $('#marquee');
     m.hidden = false;
     Object.assign(m.style, { left: `${a.x * view.k + view.x}px`, top: `${a.y * view.k + view.y}px`, width: `${a.w * view.k}px`, height: `${a.h * view.k}px` });
+    if (g.kind === 'frame') return;
     selected.clear();
     for (const id of g.keep) selected.add(id);
     for (const i of items.values()) {
       if (i.type === 'arrow') continue;
       const r = rect(i.id);
-      if (r.x < a.x + a.w && a.x < r.x + r.w && r.y < a.y + a.h && a.y < r.y + r.h) selected.add(i.id);
+      // A section is only taken when all of it is inside, so a selection can start on one.
+      const hit = i.type === 'section' ? r.x >= a.x && r.y >= a.y && r.x + r.w <= a.x + a.w && r.y + r.h <= a.y + a.h
+        : r.x < a.x + a.w && a.x < r.x + r.w && r.y < a.y + a.h && a.y < r.y + r.h;
+      if (hit) selected.add(i.id);
     }
     render();
   }
 });
-function resized(g, dx) {
+function resized(g, dx, dy) {
   const b = g.before, f = Math.max(.05, (g.size.w + dx) / g.size.w);
+  if (b.type === 'section') { // never smaller than what it holds
+    const min = smallest(b, [...items.values()].filter((i) => canHold(i) && i.in === b.id).map(boxOf));
+    return { w: Math.max(min.w, Math.round(g.size.w + dx)), h: Math.max(min.h, Math.round(g.size.h + dy)) };
+  }
   if (b.type === 'heading') return { size: Math.round(Math.min(600, Math.max(12, (b.size ?? 40) * f))) };
   if (b.type === 'audio') return { w: Math.max(220, Math.round(b.w + dx)) };
   if (b.type === 'image') { const w = Math.max(40, Math.round(b.w * f)); return { w, h: Math.max(1, Math.round(b.h * w / b.w)) }; }
@@ -669,6 +764,7 @@ function endGesture(e) {
   if (g?.kind === 'pinch') { if (!pointers.size) gesture = null; return; }
   if (!g) return;
   gesture = null;
+  if (g.told) announce();
   board.classList.remove('panning');
   $('#marquee').hidden = true;
   g.el?.parentNode.remove();
@@ -698,6 +794,12 @@ function endGesture(e) {
     }
   } else if (g.kind === 'circle') {
     if (g.moved) circled(g.p, toWorld(e.clientX, e.clientY)); else if (g.on) mark([g.on], 'like');
+  } else if (g.kind === 'frame') {
+    const p = toWorld(e.clientX, e.clientY);
+    const a = g.moved ? { x: Math.min(g.p.x, p.x), y: Math.min(g.p.y, p.y), w: Math.max(160, Math.abs(p.x - g.p.x)), h: Math.max(HEAD + 40, Math.abs(p.y - g.p.y)) }
+      : { x: g.p.x, y: g.p.y, w: 640, h: 400 };
+    setTool('select');
+    makeSection(a, [...items.values()].filter((i) => canHold(i) && inside(rect(i.id), a)));
   } else if (g.kind === 'place' && tool === 'pin') {
     const on = g.on && !isLine(items.get(g.on)) ? items.get(g.on).on ?? g.on : undefined;
     setTool('select');
@@ -714,10 +816,12 @@ function endGesture(e) {
     if (to) { add({ type: 'arrow', from: g.from, to }, { select: false }); setTool('select'); } else if (g.moved) toast('Arrows connect two things. Let go on top of the second one.');
   }
   release();
+  placeActions(); // the buttons hide while something is dragged
 }
 function cancelGesture() {
   const g = gesture;
   gesture = null;
+  if (g?.told) announce();
   $('#marquee').hidden = true;
   board.classList.remove('panning');
   g?.el?.parentNode.remove();
@@ -736,6 +840,7 @@ board.addEventListener('dblclick', (e) => {
   const id = idAt({ target });
   if (!id) { const p = toWorld(e.clientX, e.clientY); return write({ type: 'note', text: '', x: p.x - 14, y: p.y - 14, w: 240 }); }
   if (items.get(id).mark === 'lock') return toast('This is locked in. Unlock it to edit it.');
+  if (taken([id])) return;
   if (editing !== id && !isLine(items.get(id))) edit(id);
 });
 
@@ -747,6 +852,14 @@ function add(fields, { select = true } = {}) {
   if (select) { selected.clear(); selected.add(item.id); }
   change([{ op: 'put', item }]);
   return item.id;
+}
+/** A section around `box`, holding `list`. When it is wrapped around things, it makes room from `from`. */
+function makeSection(box, list, from) {
+  const id = newId();
+  const item = { id, type: 'section', text: '', by: me, z: Date.now(), createdAt: Date.now(), x: round(box.x), y: round(box.y), w: Math.round(box.w), h: Math.round(box.h) };
+  selected.clear(); selected.add(id);
+  change([{ op: 'put', item }, ...list.map((i) => ({ op: 'patch', id: i.id, set: { in: id } }))], { from: from && new Map([[id, from]]) });
+  edit(id);
 }
 let startedFrom = ''; // the text as it was when editing began
 let draft = null; // a new note isn't saved until something is written in it
@@ -770,11 +883,13 @@ function edit(id) {
   words.focus();
   getSelection().selectAllChildren(words);
   getSelection().collapseToEnd();
+  announce();
 }
 function stopEditing() {
   if (!editing) return;
   const id = editing, item = items.get(id), words = els.get(id)?.querySelector('.words');
   editing = null;
+  announce();
   if (!words || !item) return;
   words.contentEditable = 'false';
   words.blur();
@@ -798,11 +913,14 @@ world.addEventListener('input', () => { measure(); for (const i of items.values(
 world.addEventListener('focusout', (e) => { if (editing && e.target.closest('[data-id]')?.dataset.id === editing && document.hasFocus()) stopEditing(); });
 addEventListener('pagehide', stopEditing);
 
+/** What a deleted section held stays on the board. */
 function remove(ids) {
-  const gone = new Set([...ids].filter((id) => items.get(id)?.mark !== 'lock'));
-  if (gone.size < [...ids].length) toast('Locked items were kept. Unlock them to delete them.');
+  const gone = new Set([...ids].filter((id) => items.get(id)?.mark !== 'lock' && !others.has(id)));
+  if ([...ids].some((id) => others.has(id))) taken(ids);
+  else if (gone.size < [...ids].length) toast('Locked items were kept. Unlock them to delete them.');
   for (const i of items.values()) if (gone.has(i.from) || gone.has(i.to) || gone.has(i.on)) gone.add(i.id);
-  change([...gone].map((id) => ({ op: 'del', id })));
+  const freed = [...items.values()].filter((i) => gone.has(i.in) && !gone.has(i.id));
+  change([...[...gone].map((id) => ({ op: 'del', id })), ...freed.map((i) => ({ op: 'patch', id: i.id, set: { in: null } }))]);
 }
 
 async function addFiles(files, at) {
@@ -841,8 +959,10 @@ addEventListener('copy', (e) => {
   e.clipboardData.setData('application/x-tackboard', JSON.stringify(list));
 });
 function copySet() {
-  const list = [...selected].map((id) => items.get(id)).filter((i) => i.type !== 'pin'); // comments belong to the original
-  for (const i of items.values()) if (i.type === 'arrow' && !selected.has(i.id) && selected.has(i.from) && selected.has(i.to)) list.push(i);
+  const ids = new Set(selected);
+  for (const i of items.values()) if (canHold(i) && ids.has(i.in)) ids.add(i.id); // a section comes with what it holds
+  const list = [...ids].map((id) => items.get(id)).filter((i) => i.type !== 'pin'); // comments belong to the original
+  for (const i of items.values()) if (i.type === 'arrow' && !ids.has(i.id) && ids.has(i.from) && ids.has(i.to)) list.push(i);
   return list.map(strip);
 }
 function duplicate(list, at) {
@@ -854,6 +974,7 @@ function duplicate(list, at) {
   const ops = list.filter((i) => i.type !== 'arrow' || (ids.has(i.from) && ids.has(i.to))).map((i, n) => ({ op: 'put', item: {
     ...i, id: ids.get(i.id), z: Date.now() + n, createdAt: Date.now(),
     open: undefined, fresh: undefined, mark: undefined, // feedback belongs to the original
+    ...(ids.has(i.in) && { in: ids.get(i.in) }),
     ...('x' in i ? { x: round(i.x + dx), y: round(i.y + dy) } : { from: ids.get(i.from), to: ids.get(i.to) }),
   } }));
   selected.clear();
@@ -901,11 +1022,12 @@ addEventListener('keydown', (e) => {
   if (e.key === ' ') { e.preventDefault(); space = true; board.classList.add('space'); return; }
   if (e.key === 'Escape') { if (gesture) cancelGesture(); else { selected.clear(); setTool('select'); render(); } return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (selected.size) remove(selected); return; }
-  if (e.key === 'Enter' && selected.size === 1) { const [id] = selected; if (!isLine(items.get(id)) && items.get(id).mark !== 'lock') { e.preventDefault(); edit(id); } return; }
+  if (e.key === 'Enter' && selected.size === 1) { const [id] = selected; if (!isLine(items.get(id)) && items.get(id).mark !== 'lock' && !taken([id])) { e.preventDefault(); edit(id); } return; }
   const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (nudge && selected.size) {
     e.preventDefault();
     const by = e.shiftKey ? 20 : 2;
+    if (taken(movable(selected))) return;
     return void change([...movable(selected)].map((id) => items.get(id)).map((i) => ({ op: 'patch', id: i.id, set: { x: round(i.x + nudge[0] * by), y: round(i.y + nudge[1] * by) } })));
   }
   const kind = !e.shiftKey && { l: 'like', x: 'no', k: 'lock' }[key];
@@ -931,6 +1053,17 @@ function renderActions() {
   }
   if (one?.type === 'note' && !one.agent) buttons.push([one.open ? 'Stop asking' : 'Ask an agent', () => change([{ op: 'patch', id: one.id, set: { open: one.open ? null : true } }])]);
   if (one?.type === 'link') buttons.push(['Open link', () => open(one.url, '_blank', 'noopener')]);
+  const loose = list.filter(canHold);
+  if (loose.length > 1) buttons.push(['Make a section', () => {
+    const b = bounds(loose.map((i) => i.id));
+    makeSection({ x: b.x - PAD, y: b.y - HEAD, w: b.w + PAD * 2, h: b.h + HEAD + PAD }, loose, b);
+  }]);
+  if (one?.type === 'section' && [...items.values()].some((i) => i.in === one.id)) buttons.push(['Tidy', () => {
+    if (taken([...items.values()].filter((i) => i.in === one.id).map((i) => i.id))) return;
+    const moves = tidied(items.values(), one, boxOf);
+    if (moves.size) change([...moves].map(([id, set]) => ({ op: 'patch', id, set })));
+    else toast('Already tidy.');
+  }]);
   if (one?.type === 'arrow') buttons.push([one.straight ? 'Make curved' : 'Make straight', () => change([{ op: 'patch', id: one.id, set: { straight: one.straight ? null : true } }])]);
   if (one && !isLine(one)) buttons.push(['Bring to front', () => change([{ op: 'patch', id: one.id, set: { z: Date.now() } }])]);
   if (one) buttons.push(['Copy ID', () => copy(one.id, `Copied ${one.id}. Give it to an agent to point at this.`)]);
@@ -1071,9 +1204,15 @@ if (autoFit) fit();
 document.fonts.addEventListener('loadingdone', () => render()); // notes change size when the handwriting arrives
 for (const type of ['pointerdown', 'wheel', 'keydown']) addEventListener(type, () => { autoFit = false; }, { capture: true, passive: true });
 
-const events = new EventSource(`${base}/events`);
+const events = new EventSource(`${base}/events?page=${page}`);
 // Load again on every connection, so nothing that changed in between is missed.
 events.onopen = () => { setConnected(true); load(); };
 events.onerror = () => setConnected(false);
 events.addEventListener('items', (e) => receive(JSON.parse(e.data)));
 events.addEventListener('name', (e) => showName(JSON.parse(e.data)));
+events.addEventListener('busy', (e) => {
+  others.clear();
+  for (const p of JSON.parse(e.data)) if (p.page !== page) for (const id of p.ids) others.set(id, p);
+  render();
+});
+setInterval(announce, 1000);

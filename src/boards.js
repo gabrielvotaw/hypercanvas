@@ -9,9 +9,12 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 const newBoardId = () => Array.from({ length: 22 }, () => LETTERS[randomInt(62)]).join('');
 
 const ID = /^[a-z0-9-]{4,40}$/;
-const TYPES = ['note', 'heading', 'image', 'audio', 'link', 'arrow', 'draw', 'pin'];
+const PAGE = /^[A-Za-z0-9_-]{8,40}$/;
+const BUSY = ['writing', 'moving'];
+const BUSY_FOR = 8000; // pages say they are still busy every 3 seconds
+const TYPES = ['note', 'heading', 'image', 'audio', 'link', 'arrow', 'draw', 'pin', 'section'];
 const NUMBERS = ['x', 'y', 'w', 'h', 'z', 'size', 'createdAt', 'updatedAt'];
-const STRINGS = ['text', 'url', 'asset', 'from', 'to', 'points', 'by', 'on', 'mark'];
+const STRINGS = ['text', 'url', 'asset', 'from', 'to', 'points', 'by', 'on', 'in', 'mark'];
 // open: a question waiting for an agent, or a comment pin that isn't resolved.
 // fresh: liked, crossed out or locked in, and no agent has seen that yet.
 const FLAGS = ['agent', 'open', 'fresh', 'straight'];
@@ -34,6 +37,8 @@ export function clean(raw) {
   if (!item.by) delete item.by;
   if (!MARKS.includes(item.mark)) delete item.mark;
   if (item.on && !ID.test(item.on)) delete item.on;
+  if (item.in && (!ID.test(item.in) || ['section', 'arrow', 'pin'].includes(item.type))) delete item.in; // the section it is in
+  if (item.type === 'section' && !(item.w > 0 && item.h > 0)) return null;
   const media = item.type === 'image' || item.type === 'audio';
   if (media ? !ASSET_NAME.test(item.asset) || isSound(item.asset) !== (item.type === 'audio') : item.asset) return null;
   if (item.type === 'link' ? !/^https?:\/\//i.test(item.url) : item.url) return null;
@@ -103,9 +108,41 @@ export class Board {
     this.items = new Map(items.map(clean).filter(Boolean).map((i) => [i.id, i]));
     this.bytes = 0;
     this.watchers = new Set(); // called with (event, data) on every change
+    this.present = new Map();  // page -> { name, doing, ids, until }: who is busy with what, never saved
+    this.flagged = new Map();  // item id -> when it began to need an agent, for the inbox watch
+    this.inboxShownAt = 0;     // when an agent last read the inbox
   }
 
   all() { return [...this.items.values()]; }
+
+  /**
+   * Page `page` is writing in or moving `ids` right now, or nothing when ids is empty.
+   * It says so again every few seconds while it is busy; if it stops (the page closed,
+   * the connection dropped), it is forgotten after BUSY_FOR.
+   */
+  busy(page, { name, doing, ids } = {}) {
+    if (typeof page !== 'string' || !PAGE.test(page)) throw new Error('that page id is not valid');
+    ids = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && ID.test(id)).slice(0, 2000) : [];
+    const was = this.present.get(page);
+    if (!ids.length || !BUSY.includes(doing)) { if (this.present.delete(page)) this.tellBusy(); return; }
+    const now = { name: oneLine(name, 60), doing, ids, until: Date.now() + BUSY_FOR };
+    this.present.set(page, now);
+    if (!was || was.doing !== now.doing || was.name !== now.name || was.ids.join() !== ids.join()) this.tellBusy();
+    clearTimeout(this.sweep);
+    this.sweep = setTimeout(() => this.forget(), BUSY_FOR + 50);
+    this.sweep.unref?.();
+  }
+  forget() {
+    let gone = false;
+    for (const [page, p] of this.present) if (p.until <= Date.now()) { this.present.delete(page); gone = true; }
+    if (gone) this.tellBusy();
+    if (this.present.size) { this.sweep = setTimeout(() => this.forget(), 1000); this.sweep.unref?.(); }
+  }
+  /** Who is busy with what: [{ page, name, doing, ids }]. */
+  whoIsBusy() { return [...this.present].map(([page, { name, doing, ids }]) => ({ page, name, doing, ids })); }
+  tellBusy() { this.tell('busy', this.whoIsBusy()); }
+  /** Who is writing in or moving item `id`, if anyone: { name, doing }. */
+  busyWith(id) { for (const p of this.present.values()) if (p.ids.includes(id)) return p; }
   tell(event, data) { for (const watcher of this.watchers) watcher(event, data); }
 
   /**
@@ -142,6 +179,10 @@ export class Board {
 
     for (const [id, item] of next) {
       saved[id] = item;
+      const old = this.items.get(id);
+      // When it started to need an agent: asked, marked, or its words changed while it waits.
+      if (item && (item.open || item.fresh) && (!old || ['open', 'fresh', 'mark', 'text'].some((k) => old[k] !== item[k]))) this.flagged.set(id, now);
+      if (!item || !(item.open || item.fresh)) this.flagged.delete(id);
       if (item) this.items.set(id, item); else this.items.delete(id);
     }
     if (next.size) {

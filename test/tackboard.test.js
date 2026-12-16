@@ -7,6 +7,7 @@ import { Boards, clean } from '../src/boards.js';
 import { sniff } from '../src/images.js';
 import { box, findSpot } from '../src/layout.js';
 import { arrowPath, strokePath } from '../public/geometry.js';
+import { GAP, HEAD, PAD, sectionFor, settle, shrunk, tidied } from '../public/sections.js';
 import { serve } from '../src/server.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -215,4 +216,280 @@ test('arrows curve between boxes and go straight when asked', () => {
   assert.doesNotMatch(arrowPath(a, b, true).shaft, /C/);
   assert.equal(strokePath('0,0 10,0 20,10'), 'M0,0Q10,0 15,5L20,10');
   assert.equal(strokePath('rubbish'), '');
+});
+
+test('a section belongs to what has its middle inside, preferring the one it is in', () => {
+  const big = { id: 'big', type: 'section', x: 0, y: 0, w: 1000, h: 1000 }, small = { id: 'small', type: 'section', x: 100, y: 100, w: 300, h: 300 };
+  const note = { x: 150, y: 150, w: 100, h: 50 };
+  assert.equal(sectionFor([big, small], note), 'small');
+  assert.equal(sectionFor([big, small], note, 'big'), 'big');
+  assert.equal(sectionFor([big, small], { ...note, x: 2000 }, 'big'), undefined);
+});
+
+test('a section grows around what it holds and pushes its neighbours, whole sections at once', () => {
+  const s = (id, x, y, w, h) => ({ id, type: 'section', x, y, w, h });
+  const n = (id, x, y, more) => ({ id, type: 'note', x, y, w: 200, h: 60, ...more });
+  const items = [
+    s('a', 0, 0, 300, 200), n('in-a', 40, 160, { in: 'a' }),         // pokes out of the bottom
+    s('b', 0, 240, 300, 200), n('in-b', 24, 300, { in: 'b' }),       // below a, 40 apart
+    { id: 'pin-b', type: 'pin', on: 'in-b', x: 50, y: 310 },
+    n('loose', 320, 0),                                              // beside a, never in the way
+    n('under', 100, 100),                                            // in the way already: left alone
+  ];
+  const moves = settle(items, (i) => i);
+  assert.deepEqual(moves.get('a'), { x: 0, y: 0, w: 300, h: 244 });
+  const pushed = 244 + GAP - 240;
+  assert.deepEqual(moves.get('b'), { x: 0, y: 240 + pushed, w: 300, h: 200 });
+  assert.deepEqual(moves.get('in-b'), { x: 24, y: 300 + pushed });
+  assert.deepEqual(moves.get('pin-b'), { x: 50, y: 310 + pushed });
+  assert.equal(moves.has('loose'), false);
+  assert.equal(moves.has('under'), false);
+  assert.equal(settle(items.map((i) => ({ ...i, ...moves.get(i.id) })), (i) => i).size, 0); // settled stays settled
+});
+
+test('items are kept in sections, and sections need a size', () => {
+  assert.equal(clean({ id: 'note-1', type: 'note', x: 0, y: 0, in: 'sect-1' }).in, 'sect-1');
+  assert.equal(clean({ id: 'sect-1', type: 'section', x: 0, y: 0 }), null);
+  assert.equal(clean({ id: 'sect-1', type: 'section', x: 0, y: 0, w: 10, h: 10, in: 'sect-2' }).in, undefined);
+  assert.equal(clean({ id: 'note-1', type: 'note', x: 0, y: 0, in: '../x' }).in, undefined);
+});
+
+test('an agent adds sections, adds into them, moves them and deletes them', async (t) => {
+  const { board, agent } = await site(t);
+  await board.apply([note('note-1', 'next door', { x: 700, y: 60 })]);
+  const sect = (await agent('/add?section=1&at=0,0', 'Ideas')).split(' ')[0];
+  assert.deepEqual([board.items.get(sect).type, board.items.get(sect).text], ['section', 'Ideas']);
+  const ids = [];
+  for (const text of ['one', 'two', 'three', 'four']) ids.push((await agent(`/add?in=${sect}`, text)).split(' ')[0]);
+  for (const id of ids) assert.equal(board.items.get(id).in, sect);
+  const s = board.items.get(sect);
+  assert.equal(s.w, 640);
+  for (const id of ids) { const i = board.items.get(id); assert.ok(i.y + box(i).h + PAD <= s.y + s.h, 'it grew to hold them all'); }
+  assert.match(await agent('/ls'), new RegExp(`${sect} {2}section {2}Ideas {2}\\[Agent\\]\n {2}${ids[0]} {2}note {2}one`));
+
+  await agent(`/edit/${sect}?at=100,100`, '');
+  assert.deepEqual([board.items.get(ids[0]).x, board.items.get(ids[0]).y], [124, 156]);
+  await agent(`/rm/${sect}`, '');
+  assert.equal(board.items.has(sect), false);
+  assert.equal(board.items.get(ids[0]).in, undefined);
+  assert.match(await agent(`/add?in=note-1`, 'x'), /not a section/);
+});
+
+test('an agent moves what is on the board into a section and out again, locked or not', async (t) => {
+  const { board, agent } = await site(t);
+  await board.apply([
+    note('note-1', 'loose', { x: 2000, y: 0 }),
+    note('note-2', 'decided', { x: 2000, y: 400, mark: 'lock' }),
+    { op: 'put', item: { id: 'pin-1', type: 'pin', on: 'note-2', x: 2010, y: 410, text: 'why' } },
+  ]);
+  const sect = (await agent('/add?section=1&at=0,0', 'Kept')).split(' ')[0];
+  const s = board.items.get(sect);
+
+  assert.match(await agent(`/edit/note-1?in=${sect}`, ''), /moved into/);
+  assert.match(await agent(`/edit/note-2?in=${sect}`, ''), /moved into/);
+  for (const id of ['note-1', 'note-2']) {
+    const i = board.items.get(id);
+    assert.equal(i.in, sect);
+    assert.ok(i.x >= s.x && i.y >= s.y + 56 && i.x + i.w <= s.x + board.items.get(sect).w, `${id} sits inside`);
+  }
+  const n2 = board.items.get('note-2'), pin = board.items.get('pin-1');
+  assert.deepEqual([pin.x - n2.x, pin.y - n2.y], [10, 10], 'the pin came along');
+  assert.equal(n2.mark, 'lock');
+  assert.match(await agent(`/edit/note-2?in=${sect}`, ''), /already/);
+  assert.match(await agent('/edit/note-2', 'new words'), /locked in/);
+  assert.match(await agent('/edit/note-2?at=5,5', ''), /locked in/);
+
+  assert.match(await agent('/edit/note-1?in=none', ''), /taken out/);
+  const out = board.items.get('note-1');
+  assert.equal(out.in, undefined);
+  assert.ok(out.x >= s.x + board.items.get(sect).w || out.y >= s.y + board.items.get(sect).h || out.x + out.w <= s.x || out.y <= s.y, 'it ended up outside');
+  assert.match(await agent(`/edit/${sect}?in=${sect}`, ''), /sections cannot go inside/);
+  assert.match(await agent('/edit/note-1?in=note-2', ''), /not a section/);
+});
+
+test('a section pulls in the edges that what left was holding out, and no others', () => {
+  const s = { x: 0, y: 0, w: 2 * PAD + 440, h: HEAD + 260 + PAD };    // two rows of two, snug
+  const n = (x, y) => ({ x: PAD + x, y: HEAD + y, w: 200, h: 60 });
+  const all = [n(0, 0), n(240, 0), n(0, 200), n(240, 200)];
+  // The bottom row leaves: the bottom comes up to the top row.
+  assert.deepEqual(shrunk(s, s, all, all.slice(0, 2)), { ...s, h: HEAD + 60 + PAD });
+  // The right column leaves: the right edge comes in.
+  assert.deepEqual(shrunk(s, s, all, [all[0], all[2]]), { ...s, w: 2 * PAD + 200 });
+  // The top-left one leaves: the others still reach every edge.
+  assert.deepEqual(shrunk(s, s, all, all.slice(1)), s);
+  // Room left on purpose stays: the right edge was not held out by anything.
+  const roomy = { ...s, w: s.w + 300 };
+  assert.deepEqual(shrunk(roomy, roomy, all, [all[0], all[2]]), roomy);
+  // A section that was made bigger, with nothing leaving, is left as it is.
+  assert.deepEqual(shrunk(roomy, s, all, all), roomy);
+  // Moved by its title along with everything in it: nothing left, nothing changes.
+  const moved = { ...s, x: 500, y: 500 }, along = all.map((b) => ({ ...b, x: b.x + 500, y: b.y + 500 }));
+  assert.deepEqual(shrunk(moved, s, all, along), moved);
+  // The last thing leaving keeps the section as it was, ready for more.
+  assert.deepEqual(shrunk(s, s, all, []), s);
+  // The top row leaving moves the top, and the title, down.
+  assert.deepEqual(shrunk(s, s, all, all.slice(2)), { x: 0, y: 200, w: s.w, h: s.h - 200 });
+});
+
+test('a section that shrinks while growing elsewhere still makes room', () => {
+  const sect = { id: 'sect', type: 'section', x: 0, y: 0, w: 2 * PAD + 200, h: HEAD + 60 + PAD };
+  const a = { id: 'a', type: 'note', x: PAD, y: HEAD, w: 200, h: 60, in: 'sect' };
+  const below = { id: 'below', type: 'note', x: 0, y: sect.h + GAP, w: 200, h: 60 };
+  const moves = settle([sect, { ...a, y: HEAD + 50 }, below], (i) => i, { held: new Map([['sect', [a]]]) });
+  assert.deepEqual(moves.get('sect'), { x: 0, y: 50, w: sect.w, h: sect.h }, 'the top came down and the bottom went out');
+  assert.deepEqual(moves.get('below'), { x: 0, y: sect.h + GAP + 50 });
+});
+
+test('an agent tidies a section by moving and deleting what is in it', async (t) => {
+  const { board, agent } = await site(t);
+  const sect = (await agent('/add?section=1&at=0,0', 'Tidy')).split(' ')[0];
+  const ids = [];
+  for (const text of ['one', 'two', 'three', 'four', 'five']) ids.push((await agent(`/add?in=${sect}`, text)).split(' ')[0]);
+  const tall = board.items.get(sect).h, bottom = (id) => { const i = board.items.get(id); return i.y + (i.h ?? 0); };
+  const last = ids.filter((id) => board.items.get(id).y === Math.max(...ids.map((i) => board.items.get(i).y)));
+  for (const id of last.slice(0, -1)) await agent(`/edit/${id}?in=none`, '');
+  await agent(`/rm/${last.at(-1)}`, '');
+  const s = board.items.get(sect);
+  assert.ok(s.h < tall, `it shrank from ${tall} to ${s.h}`);
+  assert.equal(s.w, 640, 'its width was left as it was');
+  for (const id of ids.filter((i) => board.items.has(i) && board.items.get(i).in === sect)) assert.ok(bottom(id) <= s.y + s.h);
+});
+
+test('tidying packs what a section holds into rows, in reading order, and closes in around it', () => {
+  const sect = { id: 'sect', type: 'section', x: 0, y: 0, w: 2 * PAD + 3 * 200 + 2 * 24, h: 900 };
+  const n = (id, x, y, h = 60) => ({ id, type: 'note', x, y, w: 200, h, in: 'sect' });
+  const items = [sect,
+    n('c', 500, 300), n('a', 30, 100, 100), n('b', 400, 120),       // a row read left to right
+    n('d', 60, 700),                                                // far below, after a gap
+    { id: 'pin', type: 'pin', on: 'd', x: 70, y: 710 },
+  ];
+  const moves = tidied(items, sect, (i) => i), at = (id) => ({ ...items.find((i) => i.id === id), ...moves.get(id) });
+  assert.deepEqual([at('a').x, at('a').y], [PAD, HEAD]);
+  assert.deepEqual([at('b').x, at('b').y], [PAD + 224, HEAD]);
+  assert.deepEqual([at('c').x, at('c').y], [PAD + 448, HEAD]);
+  assert.deepEqual([at('d').x, at('d').y], [PAD, HEAD + 100 + 24], 'the next row starts under the tallest');
+  assert.deepEqual([at('pin').x, at('pin').y], [PAD + 10, HEAD + 124 + 10], 'pins go with what they are on');
+  assert.deepEqual(moves.get('sect'), { w: sect.w, h: HEAD + 124 + 60 + PAD });
+  const again = items.map((i) => ({ ...i, ...moves.get(i.id) }));
+  assert.equal(tidied(again, again[0], (i) => i).size, 0, 'tidy stays tidy');
+});
+
+test('an agent tidies a section in one go', async (t) => {
+  const { board, agent } = await site(t);
+  const sect = (await agent('/add?section=1&at=0,0', 'Messy')).split(' ')[0];
+  const ids = [];
+  for (const text of ['one', 'two', 'three', 'four']) ids.push((await agent(`/add?in=${sect}`, text)).split(' ')[0]);
+  await agent(`/rm/${ids[1]}`, ''); // top right and bottom left: every edge is still held out
+  await agent(`/rm/${ids[2]}`, '');
+  const tall = board.items.get(sect).h;
+  assert.equal(await agent(`/tidy/${sect}`, ''), `${sect} tidied.\n`);
+  const s = board.items.get(sect), one = board.items.get(ids[0]), four = board.items.get(ids[3]);
+  assert.deepEqual([one.x, one.y, four.y], [s.x + PAD, s.y + HEAD, s.y + HEAD], 'both on the first row');
+  assert.ok(s.h < tall);
+  assert.equal(await agent(`/tidy/${sect}`, ''), `${sect} is tidy already.\n`);
+  assert.match(await agent(`/tidy/${ids[0]}`, ''), /not a section/);
+});
+
+test('an agent swaps the file of a picture for another, keeping its width', async (t) => {
+  const { board, agent } = await site(t);
+  const id = (await agent('/add', PNG)).split(' ')[0];
+  const first = board.items.get(id);
+  await board.apply([{ op: 'patch', id, set: { w: 300, h: 300 } }]);
+  const wide = Buffer.from(PNG); wide.writeUInt32BE(2, 16); // the same picture, twice as wide
+  assert.equal(await agent(`/edit/${id}`, wide), `${id} changed.\n`);
+  const now = board.items.get(id);
+  assert.notEqual(now.asset, first.asset);
+  assert.deepEqual([now.type, now.w, now.h, now.text], ['image', 300, 150, undefined], 'no bytes ended up as text');
+
+  assert.match(await agent(`/edit/${id}`, WAV), /takes a picture or video/);
+  const sound = (await agent('/add', WAV)).split(' ')[0];
+  assert.match(await agent(`/edit/${sound}`, PNG), /takes a sound/);
+
+  const note = (await agent('/add', 'words')).split(' ')[0];
+  assert.match(await agent(`/edit/${note}`, PNG), /no file to swap/);
+  await board.apply([{ op: 'patch', id, set: { mark: 'lock' } }]);
+  assert.match(await agent(`/edit/${id}`, PNG), /locked in/);
+});
+
+test('pages say what they are busy with, and are forgotten when they stop saying it', async (t) => {
+  const { app, base, board, post } = await site(t);
+  await board.apply([note('note-1', 'hello'), note('note-2', 'there', { x: 300 })]);
+  const told = [];
+  board.watchers.add((event, data) => event === 'busy' && told.push(data));
+
+  const res = await post(`${base}/busy`, { page: 'page-one-1', name: 'Sam', doing: 'writing', ids: ['note-1'] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(board.busyWith('note-1'), { name: 'Sam', doing: 'writing', ids: ['note-1'], until: board.present.get('page-one-1').until });
+  assert.deepEqual(told.at(-1), [{ page: 'page-one-1', name: 'Sam', doing: 'writing', ids: ['note-1'] }]);
+  await post(`${base}/busy`, { page: 'page-one-1', name: 'Sam', doing: 'writing', ids: ['note-1'] });
+  assert.equal(told.length, 1, 'saying the same again tells nobody');
+
+  board.busy('page-one-1', {});
+  assert.equal(board.busyWith('note-1'), undefined);
+  assert.deepEqual(told.at(-1), []);
+
+  board.busy('page-two-2', { doing: 'moving', ids: ['note-2', '../x'] });
+  assert.deepEqual(board.busyWith('note-2').ids, ['note-2'], 'ids that could not be items are dropped');
+  board.present.get('page-two-2').until = Date.now() - 1; // as if it stopped saying so
+  board.forget();
+  assert.equal(board.busyWith('note-2'), undefined);
+
+  assert.equal((await post(`${base}/busy`, { page: 'x', doing: 'writing', ids: ['note-1'] })).status, 400);
+  // Its stream closing means the page is gone.
+  const stream = await fetch(`${app.address}${base}/events?page=page-three`);
+  board.busy('page-three', { doing: 'writing', ids: ['note-1'] });
+  await stream.body.cancel();
+  for (let n = 0; n < 50 && board.busyWith('note-1'); n++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(board.busyWith('note-1'), undefined);
+});
+
+test('agents leave alone what someone is writing in or moving, and see who it is', async (t) => {
+  const { board, agent } = await site(t);
+  const sect = (await agent('/add?section=1&at=0,0', 'Busy')).split(' ')[0];
+  const a = (await agent(`/add?in=${sect}`, 'one')).split(' ')[0], b = (await agent(`/add?in=${sect}`, 'two')).split(' ')[0];
+  board.busy('page-one-1', { name: 'Sam', doing: 'writing', ids: [a] });
+
+  assert.match(await agent('/ls'), new RegExp(`${a}  note  one  \\[Sam is writing it now, Agent\\]`));
+  for (const [url, body] of [[`/edit/${a}`, 'new words'], [`/edit/${a}?at=500,500`, ''], [`/rm/${a}`, ''], [`/tidy/${sect}`, ''], [`/edit/${sect}?at=900,900`, '']]) {
+    assert.match(await agent(url, body), /Sam is writing in .+ right now/, url);
+  }
+  assert.equal(board.items.get(a).text, 'one');
+  assert.match(await agent(`/edit/${b}`, 'still fine'), /changed/);
+});
+
+test('making room leaves alone what someone has in hand', () => {
+  const s = { id: 'sect', type: 'section', x: 0, y: 0, w: 300, h: 200 };
+  const a = { id: 'a', type: 'note', x: 24, y: 100, w: 200, h: 200, in: 'sect' };      // pokes out the bottom
+  const below = { id: 'below', type: 'note', x: 0, y: 220, w: 200, h: 60 };
+  assert.ok(settle([s, a, below], (i) => i).has('below'));
+  assert.equal(settle([s, a, below], (i) => i, { still: new Set(['below']) }).has('below'), false);
+});
+
+test('the watch wakes only for what is new, not for what an agent left alone', async (t) => {
+  const { board, agent } = await site(t);
+  board.quietFor = 50;
+  const settled = (p) => Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false), 400))]);
+  await board.apply([note('note-1', 'a question?', { open: true }), note('note-2', 'nice', { x: 300 })]);
+
+  // Nothing has been read yet, so what is waiting is new.
+  assert.match(await agent('/inbox?wait=1'), /note-1 {2}question/);
+  // Read now, and left alone: the next watch keeps waiting...
+  const waiting = agent('/inbox?wait=1');
+  assert.equal(await settled(waiting), false, 'it did not wake for the old question');
+  // ...until something new comes in, and then it shows everything, the old question too.
+  await board.apply([{ op: 'patch', id: 'note-2', set: { mark: 'like', fresh: true } }]);
+  const text = await waiting;
+  assert.match(text, /Liked:\n {2}note-2/);
+  assert.match(text, /note-1 {2}question/);
+
+  // Something that comes in between reading the inbox and the next watch is not missed.
+  await board.apply([note('note-3', 'another?', { open: true, x: 600 })]);
+  assert.match(await agent('/inbox?wait=1'), /note-3 {2}question/);
+
+  // Moving what is waiting is not news, but rewriting a question is.
+  await board.apply([{ op: 'patch', id: 'note-1', set: { x: 50 } }]);
+  const again = agent('/inbox?wait=1');
+  assert.equal(await settled(again), false, 'it did not wake for a move');
+  await board.apply([{ op: 'patch', id: 'note-1', set: { text: 'a better question?' } }]);
+  assert.match(await again, /a better question/);
 });

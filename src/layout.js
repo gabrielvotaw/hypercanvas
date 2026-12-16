@@ -35,7 +35,8 @@ function crosses(a, b, other) {
 export const placed = (items) => items.filter((i) => i.type !== 'arrow' && i.type !== 'pin');
 
 export function findSpot(items, size, anchor) {
-  const taken = placed(items).filter((i) => i.type !== 'draw').map(box);
+  // Next to something in a section is inside that section, so it is no obstacle there.
+  const taken = placed(items).filter((i) => i.type !== 'draw' && i.id !== anchor?.in).map(box);
   if (!taken.length) return { x: 0, y: 0 };
   if (!anchor) {
     return { x: Math.min(...taken.map((b) => b.x)), y: Math.max(...taken.map((b) => b.y + b.h)) + GAP * 2 };
@@ -67,6 +68,6 @@ export function nearest(items, target, count) {
     const b = box(i);
     return Math.hypot(Math.max(0, b.x - t.x - t.w, t.x - b.x - b.w), Math.max(0, b.y - t.y - t.h, t.y - b.y - b.h));
   };
-  return placed(items).filter((i) => i.id !== target.id && i.type !== 'draw')
+  return placed(items).filter((i) => i.id !== target.id && i.type !== 'draw' && i.type !== 'section')
     .map((i) => [gap(i), i]).sort((a, b) => a[0] - b[0]).slice(0, count).map(([, i]) => i);
 }

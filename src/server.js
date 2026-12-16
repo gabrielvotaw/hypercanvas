@@ -11,6 +11,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pu
 const FILES = {
   '/app.js': 'text/javascript; charset=utf-8',
   '/geometry.js': 'text/javascript; charset=utf-8',
+  '/sections.js': 'text/javascript; charset=utf-8',
   '/home.js': 'text/javascript; charset=utf-8',
   '/style.css': 'text/css; charset=utf-8',
   '/fonts/shantell-sans.woff2': 'font/woff2',
@@ -66,7 +67,12 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
     if (rest.length) return json(res, { error: 'not found' }, 404);
     switch (`${req.method} ${action}`) {
       case 'GET board': return json(res, { name: board.name, items: board.all() });
-      case 'GET events': return events(res, board);
+      case 'GET events': return events(res, board, url.searchParams.get('page'));
+      case 'POST busy': {
+        const { page, ...busy } = JSON.parse(await body(req, 100_000));
+        board.busy(page, busy);
+        return json(res, { ok: true });
+      }
       case 'POST ops': {
         const { ops } = JSON.parse(await body(req, 20 * 1024 * 1024));
         if (!Array.isArray(ops)) throw new Error('ops must be a list');
@@ -86,12 +92,17 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
     res.on('close', () => { clearInterval(beat); streams.delete(res); gone.abort(); });
     return gone.signal;
   }
-  function events(res, board) {
+  function events(res, board, page) {
     const gone = stream(res, 'text/event-stream');
     res.write('retry: 1000\n\n');
     const tell = (event, detail) => res.write(`event: ${event}\ndata: ${JSON.stringify(detail)}\n\n`);
     board.watchers.add(tell);
-    gone.addEventListener('abort', () => board.watchers.delete(tell));
+    tell('busy', board.whoIsBusy());
+    gone.addEventListener('abort', () => {
+      board.watchers.delete(tell);
+      // A page that is gone is not busy any more.
+      if (page && board.present.has(page)) board.busy(page, {});
+    });
   }
 
   async function forAgent(req, res, board, url, parts) {
