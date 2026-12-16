@@ -162,7 +162,15 @@ export class Board {
     };
     for (const op of ops) {
       if (op.op === 'del') { if (get(op.id)) next.set(op.id, null); saved[op.id] = null; continue; }
-      if (op.op === 'put') { put({ createdAt: now, ...op.item }); continue; }
+      if (op.op === 'put') {
+        // One arrow from a thing to another is enough: a second lies exactly on the first.
+        // Two people drawing it at once, or a page that missed the first, get the one there is.
+        const it = op.item, twin = it?.type === 'arrow' && !get(it.id)
+          && [...new Set([...this.items.keys(), ...next.keys()])].some((id) => { const o = get(id); return o?.type === 'arrow' && o.from === it.from && o.to === it.to; });
+        if (twin) { saved[it.id] = null; continue; }
+        put({ createdAt: now, ...op.item });
+        continue;
+      }
       const before = get(op.id);
       if (op.op !== 'patch' || !before) continue; // someone deleted it first
       const text = op.set?.text ?? undefined;

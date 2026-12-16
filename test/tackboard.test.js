@@ -493,3 +493,25 @@ test('the watch wakes only for what is new, not for what an agent left alone', a
   await board.apply([{ op: 'patch', id: 'note-1', set: { text: 'a better question?' } }]);
   assert.match(await again, /a better question/);
 });
+
+test('two things are connected by one arrow each way, never two on top of each other', async (t) => {
+  const { board, agent } = await site(t);
+  const arrowOp = (id, from, to) => ({ op: 'put', item: { id, type: 'arrow', from, to } });
+  const arrows = () => board.all().filter((i) => i.type === 'arrow').map((i) => `${i.from}>${i.to}`).sort();
+  await board.apply([note('note-a', 'a'), note('note-b', 'b', { x: 400 })]);
+
+  await board.apply([arrowOp('arrow-1', 'note-a', 'note-b')]);
+  const saved = await board.apply([arrowOp('arrow-2', 'note-a', 'note-b')]);
+  assert.equal(saved['arrow-2'], null, 'the second one is turned down');
+  await board.apply([arrowOp('arrow-3', 'note-b', 'note-a'), arrowOp('arrow-4', 'note-b', 'note-a')]); // in one go, too
+  assert.deepEqual(arrows(), ['note-a>note-b', 'note-b>note-a'], 'the way back is its own arrow');
+
+  // Putting the same arrow again (an undo, another page) is not a duplicate.
+  await board.apply([arrowOp('arrow-1', 'note-a', 'note-b')]);
+  // Once the first is gone, a new one can be drawn.
+  await board.apply([{ op: 'del', id: 'arrow-1' }, arrowOp('arrow-5', 'note-a', 'note-b')]);
+  assert.ok(board.items.has('arrow-5'));
+
+  assert.equal(await agent('/connect/note-a/note-b', ''), 'note-a -> note-b are connected already, by arrow-5.\n');
+  assert.deepEqual(arrows(), ['note-a>note-b', 'note-b>note-a']);
+});

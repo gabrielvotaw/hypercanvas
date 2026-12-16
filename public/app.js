@@ -101,7 +101,13 @@ async function flush() {
     try {
       const { saved } = await api('ops', JSON.stringify({ ops: batch }));
       queue.splice(0, batch.length);
-      for (const [id, item] of Object.entries(saved)) if (item && items.has(id)) items.get(id).updatedAt = item.updatedAt;
+      let dropped = false;
+      for (const [id, item] of Object.entries(saved)) {
+        if (item && items.has(id)) items.get(id).updatedAt = item.updatedAt;
+        // Not saved: someone else drew the same arrow first, and theirs is the one kept.
+        else if (item === null && items.has(id) && batch.some((op) => op.op === 'put' && op.item.id === id)) { items.delete(id); selected.delete(id); dropped = true; }
+      }
+      if (dropped) render();
     } catch (err) {
       if (err.refused) { queue.splice(0, batch.length); toast(`That change wasn't saved: ${err.message}.`); load(); break; }
       setConnected(false);
@@ -813,7 +819,9 @@ function endGesture(e) {
     add({ type: 'draw', x: round(x), y: round(y), w: round(Math.max(...xs) - x), h: round(Math.max(...ys) - y), points: g.points.map((p) => `${round(p.x - x)},${round(p.y - y)}`).join(' ') }, { select: false });
   } else if (g.kind === 'arrow') {
     const to = under(e, g.from);
-    if (to) { add({ type: 'arrow', from: g.from, to }, { select: false }); setTool('select'); } else if (g.moved) toast('Arrows connect two things. Let go on top of the second one.');
+    const there = to && [...items.values()].find((i) => i.type === 'arrow' && i.from === g.from && i.to === to);
+    if (there) { selected.clear(); selected.add(there.id); setTool('select'); render(); toast('These are connected already.'); }
+    else if (to) { add({ type: 'arrow', from: g.from, to }, { select: false }); setTool('select'); } else if (g.moved) toast('Arrows connect two things. Let go on top of the second one.');
   }
   release();
   placeActions(); // the buttons hide while something is dragged

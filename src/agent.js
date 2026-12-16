@@ -262,6 +262,8 @@ export async function agent(board, url, { method, parts, query, body }) {
 
   async function connect() {
     need(a); need(b);
+    const there = board.all().find((i) => i.type === 'arrow' && i.from === a && i.to === b);
+    if (there) return `${a} -> ${b} are connected already, by ${there.id}.\n`;
     await board.apply([arrow(a, b)]);
     return `${a} -> ${b} connected.\n`;
   }
