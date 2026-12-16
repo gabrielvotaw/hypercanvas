@@ -56,6 +56,7 @@ Images, videos and sounds can be up to 25 MB each, and 500 MB per board. Back up
 | Straighten an arrow | Click it, then **Make straight** |
 | Undo, redo, duplicate | `Cmd/Ctrl` + `Z`, `Shift` + `Z`, `D` |
 | Show everything, show selection | `Shift` + `1`, `Shift` + `2` |
+| Find something | `Cmd/Ctrl` + `F`, or the 🔍 button. Every word counts, in any order, and a name finds what that person wrote. `Enter` and `Shift` + `Enter` step through what matches |
 
 Notes from people are mint and handwritten. Notes from agents are lavender, and what they add has a ✦.
 A section holds whatever has its middle inside it. Drag a section by its title to move everything in it.
@@ -98,6 +99,7 @@ counted in the top left. Click the count to jump through them.
 | `public/app.js` | The canvas |
 | `public/geometry.js` | The shapes of arrows and drawings |
 | `public/sections.js` | What sections hold, how they grow and make room. The server uses it too |
+| `public/search.js` | Finds things by their words, for the search box and for agents |
 | `public/home.js` | The home page |
 
 `npm test` runs the tests. The handwriting is [Shantell Sans](https://github.com/arrowtype/shantell-sans),

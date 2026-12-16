@@ -1,4 +1,5 @@
 import { arrowPath, ellipse, round, strokePath } from './geometry.js';
+import { find } from './search.js';
 import { HEAD, PAD, canHold, inside, sectionFor, settle as makeRoom, smallest, tidied } from './sections.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -11,6 +12,8 @@ const els = new Map();     // id -> element
 const selected = new Set();
 const view = { x: 0, y: 0, k: 1 };
 let boardName = '', tool = 'select', editing = null, gesture = null;
+const searchBox = $('#search'), searchInput = $('#search input'), searchCount = $('#search output');
+let found = [], foundAt = -1, foundIds = new Set(); // what a search matches, and which one is shown
 const base = location.pathname.replace(/\/$/, ''), viewKey = `view:${base}`;
 const recall = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage is off */ } };
@@ -185,6 +188,7 @@ const unfolded = new Set();   // items whose resolved pins are showing
 let stacking = new Map();     // item id -> z-index
 
 function render() {
+  if (!searchBox.hidden) search(searchInput.value, { keep: true }); // the board changed under the search
   const visible = [...items.values()].filter((i) => !isLine(i) && i.type !== 'pin');
   // Small whole numbers for stacking, since z is a timestamp.
   stacking = new Map(visible.sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((i, n) => [i.id, n + 1]));
@@ -304,7 +308,7 @@ function buildPin(el, id) {
 function paint(el, item) {
   const sel = selected.has(item.id);
   if (item.type === 'pin') return paintPin(el, item, sel);
-  el.className = `item ${item.type}${item.agent ? ' agent' : ''}${item.mark ? ` is-${item.mark}` : ''}${sel ? ' selected' : ''}${sel && selected.size === 1 ? ' only' : ''}${editing === item.id ? ' editing' : ''}`;
+  el.className = `item ${item.type}${item.agent ? ' agent' : ''}${item.mark ? ` is-${item.mark}` : ''}${sel ? ' selected' : ''}${sel && selected.size === 1 ? ' only' : ''}${editing === item.id ? ' editing' : ''}${foundIds.has(item.id) ? ' found' : ''}`;
   el.style.transform = `translate(${item.x}px, ${item.y}px)`;
   el.style.zIndex = stacking.get(item.id) ?? 0;
   if (item.type !== 'heading') el.style.width = `${item.w ?? 240}px`;
@@ -332,7 +336,7 @@ function paint(el, item) {
   }
 }
 function paintPin(el, item, sel) {
-  el.className = `item pin${item.open ? '' : ' resolved'}${sel ? ' selected' : ''}${editing === item.id ? ' editing' : ''}`;
+  el.className = `item pin${item.open ? '' : ' resolved'}${sel ? ' selected' : ''}${editing === item.id ? ' editing' : ''}${foundIds.has(item.id) ? ' found' : ''}`;
   el.style.left = `${item.x}px`; el.style.top = `${item.y}px`;
   el.hidden = !item.open && !sel && items.has(item.on) && !unfolded.has(item.on);
   const words = el.querySelector('.words');
@@ -1011,6 +1015,7 @@ addEventListener('drop', (e) => {
 
 addEventListener('keydown', (e) => {
   const cmd = mac ? e.metaKey : e.ctrlKey, key = e.key.toLowerCase();
+  if (cmd && key === 'f' && !e.shiftKey && !e.altKey) { e.preventDefault(); stopEditing(); return openSearch(); }
   if (editing) { if (e.key === 'Escape' || (cmd && e.key === 'Enter')) { e.preventDefault(); stopEditing(); board.focus(); } return; }
   if (typing()) return;
   if (cmd) {
@@ -1150,6 +1155,65 @@ function rememberBoard() {
   try { list = JSON.parse(recall('boards')) ?? []; } catch { /* start over */ }
   remember('boards', JSON.stringify([{ path: base, name: boardName }, ...list.filter((b) => b.path !== base)].slice(0, 100)));
 }
+
+// ---------------------------------------------------------------- search
+
+function openSearch() {
+  searchBox.hidden = false;
+  searchInput.focus();
+  searchInput.select();
+  if (searchInput.value) search(searchInput.value);
+}
+function closeSearch() {
+  searchBox.hidden = true;
+  found = []; foundAt = -1; foundIds = new Set();
+  render(); // what was shown stays selected, ready to edit or move
+  board.focus();
+}
+/** Finds `query`. Shows the first match, unless `keep`: then the board changed, and the one shown stays. */
+function search(query, { keep = false } = {}) {
+  const shown = found[foundAt]?.id;
+  found = find(items.values(), query);
+  foundIds = new Set(found.map((i) => i.id));
+  foundAt = keep ? found.findIndex((i) => i.id === shown) : (found.length ? 0 : -1);
+  searchCount.textContent = !query.trim() ? '' : !found.length ? 'No matches' : foundAt < 0 ? `${found.length} found` : `${foundAt + 1} of ${found.length}`;
+  for (const b of searchBox.querySelectorAll('[data-step]')) b.disabled = !found.length || (found.length === 1 && foundAt === 0);
+  if (keep) return;
+  if (foundAt >= 0) showFound(); else render();
+}
+function stepFound(by) {
+  if (!found.length) return;
+  foundAt = (Math.max(foundAt, by > 0 ? -1 : 0) + by + found.length) % found.length;
+  searchCount.textContent = `${foundAt + 1} of ${found.length}`;
+  showFound();
+}
+function showFound() {
+  const item = found[foundAt];
+  selected.clear(); selected.add(item.id);
+  render();
+  goTo(item.id);
+}
+/** Brings `id` into view, unless it is in view already. */
+function goTo(id) {
+  const r = rect(id), w = Math.max(r.w, 1), h = Math.max(r.h, 1);
+  const sx = r.x * view.k + view.x, sy = r.y * view.k + view.y;
+  if (view.k >= .5 && sx >= 20 && sy >= 110 && sx + w * view.k <= innerWidth - 20 && sy + h * view.k <= innerHeight - 90) return;
+  autoFit = false;
+  const k = Math.min(Math.max(.7, Math.min(1.5, view.k)), (innerWidth - 120) / w, (innerHeight - 230) / h);
+  setView(innerWidth / 2 - (r.x + w / 2) * k, innerHeight / 2 + 20 - (r.y + h / 2) * k, k);
+}
+searchInput.oninput = () => search(searchInput.value);
+searchInput.onkeydown = (e) => {
+  e.stopPropagation(); // typing here is not a shortcut on the board
+  const cmd = mac ? e.metaKey : e.ctrlKey;
+  if (e.key === 'Enter') { e.preventDefault(); stepFound(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
+  else if (cmd && e.key.toLowerCase() === 'f') { e.preventDefault(); searchInput.select(); }
+};
+for (const b of searchBox.querySelectorAll('[data-step]')) b.onclick = () => { stepFound(+b.dataset.step); searchInput.focus(); };
+searchBox.querySelector('.close').onclick = closeSearch;
+$('#search-open').onclick = openSearch;
+$('#search-open').title = `Find on this board (${mac ? '⌘' : 'Ctrl+'}F)`;
 
 // ---------------------------------------------------------------- open marks
 

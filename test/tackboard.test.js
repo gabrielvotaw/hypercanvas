@@ -8,6 +8,7 @@ import { sniff } from '../src/images.js';
 import { box, findSpot } from '../src/layout.js';
 import { arrowPath, strokePath } from '../public/geometry.js';
 import { GAP, HEAD, PAD, sectionFor, settle, shrunk, tidied } from '../public/sections.js';
+import { find } from '../public/search.js';
 import { serve } from '../src/server.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -514,4 +515,41 @@ test('two things are connected by one arrow each way, never two on top of each o
 
   assert.equal(await agent('/connect/note-a/note-b', ''), 'note-a -> note-b are connected already, by arrow-5.\n');
   assert.deepEqual(arrows(), ['note-a>note-b', 'note-b>note-a']);
+});
+
+test('search finds every word, in any order, and lists matches the way the board reads', () => {
+  const items = [
+    { id: 'n-late', type: 'note', text: 'Launch party', x: 0, y: 900 },
+    { id: 's-plan', type: 'section', text: 'Plan', x: 0, y: 0, w: 600, h: 300 },
+    { id: 'n-in2', type: 'note', text: 'Launch: the plan for Café day', x: 300, y: 80, in: 's-plan' },
+    { id: 'n-in1', type: 'note', text: 'Who runs the LAUNCH plan?', x: 24, y: 80, in: 's-plan', by: 'Sam' },
+    { id: 'pin-1', type: 'pin', text: 'launch plan too vague', x: 30, y: 85, on: 'n-in1', open: true },
+    { id: 'n-right', type: 'note', text: 'plan B for launch', x: 700, y: 0 },
+    { id: 'n-sam', type: 'note', text: 'Budget', x: 0, y: 500, by: 'Sam Ortiz' },
+    { id: 'l-1', type: 'link', url: 'https://example.com/launch-plan', x: 700, y: 400 },
+    { id: 'a-1', type: 'arrow', from: 'n-in1', to: 'n-in2' },
+  ];
+  const ids = (q) => find(items, q).map((i) => i.id);
+  // The section first, what it holds next to it (a pin with what it is on), then on down the board.
+  assert.deepEqual(ids('launch plan'), ['n-in1', 'pin-1', 'n-in2', 'n-right', 'l-1']);
+  assert.deepEqual(ids('cafe'), ['n-in2'], 'accents and case do not matter');
+  assert.deepEqual(ids('plan'), ['s-plan', 'n-in1', 'pin-1', 'n-in2', 'n-right', 'l-1']);
+  // A name finds what that person wrote, after what has the word itself.
+  assert.deepEqual(ids('sam'), ['n-in1', 'n-sam']);
+  assert.deepEqual(ids('sam budget'), ['n-sam']);
+  assert.deepEqual(ids('   '), []);
+  assert.deepEqual(ids('nothing like this'), []);
+});
+
+test('an agent can find things by their words', async (t) => {
+  const { board, agent } = await site(t);
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', text: 'Ideas', x: 0, y: 0, w: 600, h: 300 } },
+    note('note-1', 'Launch in May', { x: 24, y: 80, in: 'sec-1' }),
+    note('note-2', 'Hire a designer', { x: 0, y: 500 }),
+  ]);
+  assert.equal(await agent('/find?q=may+launch'), '1 thing matches "may launch":\nnote-1  note  Launch in May\n  in section sec-1  Ideas\n');
+  assert.equal(await agent('/find?q=budget'), 'Nothing on the board matches "budget".\n');
+  assert.match(await agent('/find'), /find needs some words/);
+  assert.match(await agent(''), /find\?q=/);
 });

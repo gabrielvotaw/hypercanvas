@@ -159,7 +159,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .draw.selected .stroke { filter: drop-shadow(0 0 2px var(--select)) drop-shadow(0 0 1px var(--select)); }
 #board:not([data-tool=select]) .hit { pointer-events: none; }
 
-#title, #status, #tools, #map, #actions, #toast { position: fixed; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
+#title, #status, #tools, #map, #actions, #toast, #search { position: fixed; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; }
 #title { left: 12px; top: 12px; display: flex; align-items: center; max-width: 45vw; white-space: nowrap; }
 #title button, #title input { font: inherit; font-weight: 650; color: inherit; padding: 7px 10px 7px 12px; border-radius: 7px; min-width: 0; max-width: 100%; }
 #title button { overflow: hidden; text-overflow: ellipsis; cursor: text; outline-offset: -3px; } #title button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
@@ -208,6 +208,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .home [role=alert] { color: var(--marker); margin: 12px 0 0; }
 
 @media (max-width: 640px) {
+  #search { max-width: calc(100vw - 24px); } #search input { width: 0; flex: 1; min-width: 90px; }
   #map canvas { display: none; } #map div { border: 0; } #map { bottom: 70px; }
   #title span, #my-name, #agent-link { display: none; } #status { max-width: 60vw; }
   #title { max-width: calc(100vw - 130px) !important; }
@@ -218,6 +219,22 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* Someone else is writing in this or moving it: their colour around it, and their name. */
 .item.is-busy:not(.pin) { outline: calc(2px * var(--s)) dashed var(--who); outline-offset: calc(4px * var(--s)); }
+/* What a search found: the one shown is selected, the others are marked. */
+.item.found:not(.selected)::after { content: ''; position: absolute; inset: calc(-4px * var(--s)); border: calc(2px * var(--s)) dashed var(--select); border-radius: inherit; pointer-events: none; }
+.pin.item.found:not(.selected)::after { content: none; }
+.pin.item.found .needle { filter: drop-shadow(0 0 2px var(--select)); }
+#search { left: 50%; top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px 4px 3px 11px; box-shadow: var(--lift); z-index: 5; }
+#search > svg { flex: none; width: 17px; height: 17px; color: var(--soft); }
+#search svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#search input { font: inherit; color: inherit; width: 220px; border: 0; background: none; padding: 6px 8px; outline: none; }
+#search input::-webkit-search-cancel-button { display: none; }
+#search output { min-width: 64px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 6px; }
+#search button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 5px; }
+#search button svg { width: 18px; height: 18px; }
+#search button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+#search button:disabled { opacity: .35; pointer-events: none; }
+@media (max-width: 1100px) { #search { top: 58px; } } /* below the title and the buttons, where they'd meet */
+#search-open { display: grid; place-items: center; } #search-open svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .pin.item.is-busy .needle { filter: drop-shadow(0 0 2px var(--who)) drop-shadow(0 0 1px var(--who)); }
 .item > .who { position: absolute; left: 0; bottom: 100%; margin-bottom: calc(6px * var(--s)); transform-origin: bottom left; transform: scale(var(--s)); white-space: nowrap; font: 600 12px/22px system-ui, sans-serif; padding: 0 9px; border-radius: 11px; background: var(--who); color: #fff; pointer-events: none; z-index: 3; }
 .item > .who::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: busy 1.2s ease-in-out infinite; }

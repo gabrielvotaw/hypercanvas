@@ -4,6 +4,7 @@ import { newId, oneLine } from './boards.js';
 import { box, findSpot, nearest } from './layout.js';
 import { SUPPORTED, isSound, sniff } from './images.js';
 import { HEAD, PAD, canHold, sectionFor, settle, tidied } from '../public/sections.js';
+import { find as search } from '../public/search.js';
 
 const guide = (board, url) => `# ${board.name}: a shared board
 
@@ -17,6 +18,8 @@ BOARD="${url}/agent"
 curl -s "$BOARD/ls"                 everything on the board
 curl -s "$BOARD/inbox"              what is new: questions, comment pins, likes and rejects
 curl -s "$BOARD/show/ID"            one item in full, and what it is connected to
+curl -s "$BOARD/find?q=launch+plan" what has all of these words, in any order (or was written by
+                                    someone with that name). Cheaper than ls on a big board.
 Images, videos and sounds are listed as links. Download the ones that matter and look at them.
 
 ## Write
@@ -70,7 +73,7 @@ export async function agent(board, url, { method, parts, query, body }) {
   const [command = '', a, b] = parts;
   const writing = method === 'POST';
   const signature = oneLine(query.get('as'), 60) || 'Agent';
-  const run = { '': () => guide(board, url), ls, show, inbox, add, reply, edit, done, connect, rm, tidy }[command];
+  const run = { '': () => guide(board, url), ls, show, find, inbox, add, reply, edit, done, connect, rm, tidy }[command];
   if (!run) throw new NotFound(`there is no "${command}". See ${url}/agent`);
   if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
   return run();
@@ -115,6 +118,17 @@ export async function agent(board, url, { method, parts, query, body }) {
     const held = item.type === 'section' ? inReadingOrder(board.all().filter((i) => i.in === a)) : [];
     const section = board.items.get(item.in);
     return `${JSON.stringify(full, null, 2)}\n${section ? `\nIn section: ${line(url, section, board)}\n` : ''}${held.length ? `\nHolds:\n${held.map((i) => `  ${line(url, i, board)}`).join('\n')}\n` : ''}${links.length ? `\nConnected:\n${links.map(([d, i]) => `  ${d} ${line(url, i, board)}`).join('\n')}\n` : ''}`;
+  }
+
+  function find() {
+    const q = oneLine(query.get('q'), 200);
+    if (!q) throw new Error('find needs some words, like find?q=launch+plan');
+    const list = search(board.all(), q);
+    if (!list.length) return `Nothing on the board matches "${q}".\n`;
+    return `${list.length} ${list.length === 1 ? 'thing matches' : 'things match'} "${q}":\n${list.map((i) => {
+      const section = board.items.get((board.items.get(i.on) ?? i).in);
+      return `${line(url, i, board)}${section ? `\n  in section ${section.id}  ${oneLine(section.text)}` : ''}`;
+    }).join('\n')}\n`;
   }
 
   function inbox() {
