@@ -4,6 +4,8 @@ A simple infinite canvas for notes, images, sounds and feedback. Each board is a
 you're in: no accounts, no installs. Everyone on a board sees changes as they happen, and coding
 agents can work on it too.
 
+![A board with notes in sections, three phone screens marked up, an interview recording and an agent's answers. Maya's name is on the note she is writing.](docs/board.png)
+
 ## Run it
 
 Needs Node 20 or newer. There is nothing to install and no build step.
@@ -95,6 +97,8 @@ since, that part stays and you're told so. An undone change can be done again. T
 When a thread is done, **Settle** puts it away instead of deleting it: the question, the comments pinned to it,
 the agent's answers and the arrows between them. History keeps it under **Settled** to read, and
 **Bring back** puts it back where it was. Agents can read settled threads too, for what was decided before.
+
+![The same board in dark mode, with History open on the agent's changes, each with an Undo button.](docs/history.png)
 
 ## Code
 
