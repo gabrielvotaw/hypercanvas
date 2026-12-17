@@ -1,4 +1,5 @@
 import { arrowPath, ellipse, round, strokePath } from './geometry.js';
+import { replySpot } from './layout.js';
 import { find } from './search.js';
 import { HEAD, PAD, canHold, inside, sectionFor, settle as makeRoom, smallest, tidied } from './sections.js';
 
@@ -299,7 +300,10 @@ function buildPin(el, id) {
   tag('div', 'words', bubble).dataset.hint = 'Write a comment';
   const foot = tag('div', 'foot', bubble);
   tag('span', 'by', foot);
-  const resolve = tag('button', 'resolve', foot), put = tag('button', '', foot), bin = tag('button', '', foot);
+  const answer = tag('button', '', foot), resolve = tag('button', 'resolve', foot), put = tag('button', '', foot), bin = tag('button', '', foot);
+  answer.textContent = 'Reply';
+  answer.title = 'Answer it with a note (R)';
+  answer.onclick = () => reply(id);
   put.textContent = 'Settle';
   put.title = 'Put it away in History, with what answers it';
   put.onclick = () => { stopEditing(); settleThread([id]); };
@@ -879,15 +883,45 @@ function makeSection(box, list, from) {
 }
 let startedFrom = ''; // the text as it was when editing began
 let draft = null; // a new note isn't saved until something is written in it
-function write(fields) {
+let draftArrow = null; // and the arrow to it, for a reply
+let draftRoom = null; // and the section it is in, grown to hold it: { id, was, now }
+function write(fields, from) {
   stopEditing();
   const item = { id: newId(), z: Date.now(), createdAt: Date.now(), by: me, ...fields, x: round(fields.x), y: round(fields.y) };
   draft = item.id;
   items.set(item.id, item);
+  if (from) {
+    draftArrow = { id: newId(), type: 'arrow', from, to: item.id, z: Date.now(), createdAt: Date.now(), by: me };
+    items.set(draftArrow.id, draftArrow);
+  }
+  const home = items.get(item.in);
+  if (home) {
+    const b = boxOf(item), was = { w: home.w, h: home.h };
+    const now = { w: Math.max(home.w, Math.ceil(b.x + b.w + PAD - home.x)), h: Math.max(home.h, Math.ceil(b.y + b.h + PAD - home.y)) };
+    if (now.w !== was.w || now.h !== was.h) { draftRoom = { id: home.id, was, now }; Object.assign(home, now); }
+  }
   selected.clear(); selected.add(item.id);
   render();
   edit(item.id);
 }
+/** A new note beside `id`, joined to it by an arrow, ready to write in. Nothing is saved until it has words. */
+function reply(id) {
+  const to = items.get(id);
+  if (!canReply(to)) return;
+  stopEditing();
+  const size = { w: 240, h: 100 };
+  const near = (to.type === 'pin' && items.get(to.on)) || to; // a comment is answered beside what it is on
+  const all = [...items.values()].filter((i) => i.type !== 'draw');
+  const measure = (i) => (i.type === 'pin' ? { x: i.x, y: i.y, w: 32, h: 40 } : boxOf(i));
+  // The arrow comes from what it answers; for a comment, from what the comment is on.
+  write({ type: 'note', text: '', ...replySpot(all, size, near, measure), w: size.w, re: id }, near.type === 'pin' ? undefined : near.id);
+  // Keep it in view: the reply goes where the eye already is.
+  const b = rect(draft), x = view.x + b.x * view.k, y = view.y + b.y * view.k;
+  if (x < 20 || y < 70 || x + b.w * view.k > innerWidth - 20 || y + b.h * view.k > innerHeight - 90) {
+    setView(innerWidth / 2 - (b.x + b.w / 2) * view.k, innerHeight / 2 - (b.y + b.h / 2) * view.k, view.k);
+  }
+}
+const canReply = (i) => !!i && !isLine(i) && i.type !== 'section' && i.type !== 'draw';
 function edit(id) {
   stopEditing();
   editing = id;
@@ -910,11 +944,22 @@ function stopEditing() {
   words.contentEditable = 'false';
   words.blur();
   const text = words.innerText.replace(/\n$/, '').trimEnd();
-  const isDraft = draft === id;
-  draft = null;
+  const isDraft = draft === id, arrow = isDraft && draftArrow, room = isDraft && draftRoom;
+  draft = draftArrow = draftRoom = null;
   if (isDraft) {
     items.delete(id);
-    if (text) return void change([{ op: 'put', item: { ...item, text } }]);
+    if (arrow) items.delete(arrow.id);
+    const home = room && items.get(room.id);
+    if (home) Object.assign(home, room.was); // grown for real below, so it can be undone and makes room
+    // What it answered could have gone while it was being written.
+    const answers = arrow && items.has(arrow.from);
+    if (text) {
+      return void change([
+        ...(home ? [{ op: 'patch', id: home.id, set: room.now }] : []),
+        { op: 'put', item: { ...item, text, ...(!answers && { re: undefined }) } },
+        ...(answers ? [{ op: 'put', item: arrow }] : []),
+      ]);
+    }
     selected.delete(id);
   } else if (!text && (item.type === 'note' || item.type === 'heading' || item.type === 'pin')) return void remove([id]);
   else if (text !== (item.text ?? '')) {
@@ -1047,6 +1092,7 @@ addEventListener('keydown', (e) => {
     if (taken(movable(selected))) return;
     return void change([...movable(selected)].map((id) => items.get(id)).map((i) => ({ op: 'patch', id: i.id, set: { x: round(i.x + nudge[0] * by), y: round(i.y + nudge[1] * by) } })));
   }
+  if (key === 'r' && !e.shiftKey && selected.size === 1) { e.preventDefault(); return reply([...selected][0]); }
   const kind = !e.shiftKey && { l: 'like', x: 'no', k: 'lock' }[key];
   if (kind && selected.size) { e.preventDefault(); return mark(selected, kind); }
   const t = !e.shiftKey && TOOLS.find(([, , k]) => k.toLowerCase() === key);
@@ -1068,6 +1114,7 @@ function renderActions() {
   if (marks.length) for (const [kind, on, off, key] of [['like', 'Like', 'Unlike', 'L'], ['no', 'Cross out', 'Restore', 'X'], ['lock', 'Lock in', 'Unlock', 'K']]) {
     buttons.push([marks.every((i) => i.mark === kind) ? off : on, () => mark(marks.map((i) => i.id), kind), key]);
   }
+  if (canReply(one)) buttons.push(['Reply', () => reply(one.id), 'R']);
   if (one?.type === 'note' && !one.agent) buttons.push([one.open ? 'Stop asking' : 'Ask an agent', () => change([{ op: 'patch', id: one.id, set: { open: one.open ? null : true } }])]);
   if (one?.type === 'link') buttons.push(['Open link', () => open(one.url, '_blank', 'noopener')]);
   const loose = list.filter(canHold);

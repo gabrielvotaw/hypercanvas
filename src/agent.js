@@ -1,7 +1,7 @@
 // The plain text side of a board, for agents. Everything works with curl, so there is
 // nothing to install: give an agent the link and it can read, reply and add.
 import { label, newId, oneLine } from './boards.js';
-import { box, findSpot, nearest } from './layout.js';
+import { box, findSpot, nearest, nextIn, replySpot } from '../public/layout.js';
 import { SUPPORTED, isSound, sniff } from './images.js';
 import { HEAD, PAD, canHold, sectionFor, tidied } from '../public/sections.js';
 import { find as search } from '../public/search.js';
@@ -32,6 +32,9 @@ curl -s "$BOARD/add?near=ID" --data-binary "A finding"
 curl -s "$BOARD/add?from=ID&caption=Option+A" --data-binary @option-a.png
 curl -s "$BOARD/edit/ID" --data-binary "New text"
 curl -s "$BOARD/edit/ID" --data-binary @better.png     swap the picture, video or sound for a new file
+curl -s -X POST "$BOARD/edit/ID?caption=Option+B"   the caption of a picture, video, sound or link.
+                                    caption= with nothing after it takes the caption away. New text as
+                                    the body does the same, and caption= goes with a new file too.
 curl -s -X POST "$BOARD/done/ID"    for feedback that needs no answer
 curl -s -X POST "$BOARD/connect/ID/ID"    draw an arrow
 curl -s -X POST "$BOARD/settle/ID"  put a finished thread away, with its comments and answers.
@@ -185,7 +188,7 @@ export async function agent(board, url, { method, parts, query, body }) {
     const at = query.get('at') && point(query.get('at'));
     const item = await build();
     if (section && item.type === 'section') throw new Error('a section cannot go inside another one');
-    const spot = at || (section ? nextIn(board.all(), section, box(item)) : findSpot(board.all(), box(item), anchor));
+    const spot = at || (section ? nextIn(board.all(), section, box(item)) : replySpot(board.all(), box(item), anchor));
     await place({ ...item, ...spot, ...(section && { in: section.id }) }, from ? [arrow(from.id, item.id)] : [], `added ${label(item)}${section ? ` to ${label(section)}` : ''}`);
     return `${item.id} added${section ? ` to ${section.id}` : ''}.\n`;
   }
@@ -194,7 +197,7 @@ export async function agent(board, url, { method, parts, query, body }) {
     const mark = need(a);
     const about = (mark.type === 'pin' && board.items.get(mark.on)) || mark; // a pin is answered beside what it is on
     const item = await build();
-    await place({ ...item, re: mark.id, ...findSpot(board.all(), box(item), about) }, [
+    await place({ ...item, re: mark.id, ...replySpot(board.all(), box(item), about) }, [
       ...(about.type === 'pin' ? [] : [arrow(about.id, item.id)]),
       { op: 'patch', id: mark.id, set: { open: null, fresh: null } },
     ], `replied to ${label(mark)}`);
@@ -210,13 +213,18 @@ export async function agent(board, url, { method, parts, query, body }) {
     const before = need(a), at = query.get('at') && point(query.get('at'));
     free([a, ...(before.type === 'section' && at ? board.all().filter((i) => i.in === a).map((i) => i.id) : [])]);
     const file = body?.length > 0 && sniff(body), text = file ? undefined : body?.toString('utf8').trim();
-    const into = query.get('in');
-    if (!at && !text && !into && !file) throw new Error('nothing to change. Send new text or a new file as the body, at=X,Y, or in=SECTION.');
+    const into = query.get('in'), captioned = query.has('caption');
+    const titled = before.asset || before.type === 'link'; // their text is a caption
+    if (captioned && !titled) throw new Error(`${a} is a ${before.type}, which has no caption. Send its new text as the body.`);
+    if (captioned && text) throw new Error('give the new caption once: as caption=... or as the body, not both');
+    const caption = captioned ? query.get('caption').trim() || null : titled ? text : undefined;
+    if (!at && !text && !into && !file && !captioned) throw new Error('nothing to change. Send new text or a new file as the body, caption=..., at=X,Y, or in=SECTION.');
     if (at && into) throw new Error('give at=X,Y or in=SECTION, not both');
     if (file && !before.asset) throw new Error(`${a} is a ${before.type}, so it has no file to swap. Add the file as a new item instead.`);
-    if (before.mark === 'lock' && (at || text || file)) throw new Error(`${a} is locked in. Ask the person to unlock it on the board first. Putting it in a section with in=ID still works.`);
+    if (before.mark === 'lock' && (at || text || file || captioned)) throw new Error(`${a} is locked in. Ask the person to unlock it on the board first. Putting it in a section with in=ID still works.`);
     const others = board.all().filter((i) => i.id !== a), sections = others.filter((i) => i.type === 'section');
-    let to = at, said = `${a} changed.`, what = text ? `rewrote ${label(before)}` : file ? `swapped the file of ${label(before)}` : `moved ${label(before)}`;
+    let to = at, said = `${a} changed.`;
+    let what = file ? `swapped the file of ${label(before)}` : caption !== undefined ? `${caption ? 'recaptioned' : 'took the caption off'} ${label(before)}` : text ? `rewrote ${label(before)}` : `moved ${label(before)}`;
     if (into) {
       if (!canHold(before)) throw new Error(`${a} is ${before.type === 'section' ? 'a section, and sections cannot go inside each other' : `an ${before.type}, which goes where it points`}`);
       if (into === 'none') {
@@ -234,7 +242,7 @@ export async function agent(board, url, { method, parts, query, body }) {
         what = `moved ${label(before)} into ${label(section)}`;
       }
     }
-    const set = { ...(text && { text }), ...to, ...(file && await swapped(before)) }, ops = [{ op: 'patch', id: a, set }];
+    const set = { ...(caption !== undefined ? { text: caption } : text && { text }), ...to, ...(file && await swapped(before)) }, ops = [{ op: 'patch', id: a, set }];
     if (to) {
       // What a section holds goes with it, and pins travel with what they are on.
       const going = new Set([a, ...others.filter((i) => before.type === 'section' && i.in === a).map((i) => i.id)]);
@@ -390,15 +398,6 @@ function printInbox(board, url) {
   return out.join('\n');
 }
 
-/** The next free spot in a section: after the last row of what it holds, or below it. */
-function nextIn(items, section, size) {
-  const held = items.filter((i) => i.in === section.id && i.type !== 'pin').map(box);
-  if (!held.length) return { x: section.x + PAD, y: section.y + HEAD };
-  const top = Math.max(...held.map((b) => b.y)), row = held.filter((b) => b.y > top - 60);
-  const x = Math.max(...row.map((b) => b.x + b.w)) + 24;
-  if (x + size.w <= section.x + section.w - PAD) return { x, y: Math.min(...row.map((b) => b.y)) };
-  return { x: section.x + PAD, y: Math.max(...held.map((b) => b.y + b.h)) + 24 };
-}
 
 function point(text) {
   const m = /^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(text);

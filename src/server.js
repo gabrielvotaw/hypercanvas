@@ -13,6 +13,7 @@ const FILES = {
   '/geometry.js': 'text/javascript; charset=utf-8',
   '/sections.js': 'text/javascript; charset=utf-8',
   '/search.js': 'text/javascript; charset=utf-8',
+  '/layout.js': 'text/javascript; charset=utf-8',
   '/home.js': 'text/javascript; charset=utf-8',
   '/style.css': 'text/css; charset=utf-8',
   '/fonts/shantell-sans.woff2': 'font/woff2',

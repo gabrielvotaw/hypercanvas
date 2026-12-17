@@ -1,4 +1,6 @@
-// Finds a free spot for what agents add, since they can't drag it into place.
+// Finds a free spot for what agents add, since they can't drag it into place, and for replies.
+
+import { HEAD, PAD } from './sections.js';
 
 const GAP = 40;
 
@@ -34,14 +36,18 @@ function crosses(a, b, other) {
 }
 export const placed = (items) => items.filter((i) => i.type !== 'arrow' && i.type !== 'pin');
 
-export function findSpot(items, size, anchor) {
+/**
+ * `measure` gives an item's box: the page knows the real sizes, the server estimates them. With
+ * `within`, only a spot inside that box will do, and there may be none.
+ */
+export function findSpot(items, size, anchor, measure = box, within) {
   // Next to something in a section is inside that section, so it is no obstacle there.
-  const taken = placed(items).filter((i) => i.type !== 'draw' && i.id !== anchor?.in).map(box);
+  const taken = placed(items).filter((i) => i.type !== 'draw' && i.id !== anchor?.in).map(measure);
   if (!taken.length) return { x: 0, y: 0 };
   if (!anchor) {
     return { x: Math.min(...taken.map((b) => b.x)), y: Math.max(...taken.map((b) => b.y + b.h)) + GAP * 2 };
   }
-  const a = box(anchor);
+  const a = measure(anchor);
   const options = [];
   for (let dy = 0; dy <= 60; dy++) for (let dx = 0; dx <= 24; dx++) {
     // Prefer directly below, then to the right, then further out.
@@ -55,11 +61,36 @@ export function findSpot(items, size, anchor) {
   for (const p of options.sort((one, two) => one.cost - two.cost)) {
     if (free && p.cost >= free.cost) break;
     const spot = { x: p.x, y: p.y, w: size.w, h: size.h };
+    if (within && !(spot.x >= within.x && spot.y >= within.y && spot.x + spot.w <= within.x + within.w && spot.y + spot.h <= within.y + within.h)) continue;
     if (taken.some((b) => hits(spot, b))) continue;
     const cost = p.cost + (others.some((b) => crosses(a, spot, b)) ? 700 : 0);
     if (!free || cost < free.cost) free = { ...p, cost };
   }
-  return free ? { x: free.x, y: free.y } : findSpot(items, size);
+  if (free) return { x: free.x, y: free.y };
+  return within ? null : findSpot(items, size, undefined, measure);
+}
+
+/**
+ * Where something that answers `anchor` goes: next to it. When `anchor` is in a section, in that
+ * section: a free spot near it inside, or else the section's next free spot, and the section grows
+ * to hold it and pushes aside what it grows into. Never across the section's edge.
+ */
+export function replySpot(items, size, anchor, measure = box) {
+  const home = anchor?.in && items.find((i) => i.id === anchor.in && i.type === 'section');
+  if (!home) return findSpot(items, size, anchor, measure);
+  const s = measure(home);
+  const room = { x: s.x + PAD, y: s.y + HEAD, w: s.w - PAD * 2, h: s.h - HEAD - PAD };
+  return { ...(findSpot(items, size, anchor, measure, room) ?? nextIn(items, home, size, measure)), in: home.id };
+}
+
+/** The next free spot in a section: after the last row of what it holds, or below it. */
+export function nextIn(items, section, size, measure = box) {
+  const held = items.filter((i) => i.in === section.id && i.type !== 'pin').map(measure);
+  if (!held.length) return { x: section.x + PAD, y: section.y + HEAD };
+  const top = Math.max(...held.map((b) => b.y)), row = held.filter((b) => b.y > top - 60);
+  const x = Math.max(...row.map((b) => b.x + b.w)) + 24;
+  if (x + size.w <= section.x + section.w - PAD) return { x, y: Math.min(...row.map((b) => b.y)) };
+  return { x: section.x + PAD, y: Math.max(...held.map((b) => b.y + b.h)) + 24 };
 }
 
 export function nearest(items, target, count) {

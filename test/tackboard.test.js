@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Boards, clean } from '../src/boards.js';
 import { sniff } from '../src/images.js';
-import { box, findSpot } from '../src/layout.js';
+import { box, findSpot } from '../public/layout.js';
 import { arrowPath, strokePath } from '../public/geometry.js';
 import { GAP, HEAD, PAD, sectionFor, settle, shrunk, tidied } from '../public/sections.js';
 import { find } from '../public/search.js';
@@ -209,6 +209,21 @@ test('a reply lands next to its note, without covering anything', () => {
   const anchor = at(400, 0), items = [at(0, 0), anchor, at(0, 300)];
   const spot = findSpot(items, box({ type: 'note', text: 'reply', w: 240 }), anchor);
   assert.deepEqual([spot.x, spot.y], [400, 124]);
+});
+
+test('a reply next to something in a section goes in it, and the section grows to hold it', async (t) => {
+  const { board, agent } = await site(t);
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', text: 'Ideas', x: 0, y: 0, w: 600, h: 200 } },
+    note('note-1', 'First', { x: 24, y: 56, in: 'sec-1' }),
+    note('note-2', 'Second', { x: 300, y: 56, in: 'sec-1' }),
+    note('note-3', 'Below the section', { x: 0, y: 400 }),
+  ]);
+  const id = (await agent('/reply/note-1', 'An answer')).split(' ')[0];
+  const reply = board.items.get(id), section = board.items.get('sec-1'), b = box(reply);
+  assert.equal(reply.in, 'sec-1');
+  assert.ok(b.y + b.h <= section.y + section.h && b.x + b.w <= section.x + section.w, 'the section holds all of it');
+  assert.ok(board.items.get('note-3').y >= section.y + section.h, 'and what it grew into moved out of the way');
 });
 
 test('arrows curve between boxes and go straight when asked', () => {
@@ -699,4 +714,35 @@ test('an agent can see what settle would take, and why, before taking it', async
   assert.ok(!board.all().some((i) => i.type === 'arrow'));
   await agent('/unsettle/note-1', '');
   assert.ok(board.all().some((i) => i.type === 'arrow' && i.from === 'note-1' && i.to === finding));
+});
+
+test('an agent can change a caption on its own, or take it away', async (t) => {
+  const { board, agent } = await site(t);
+  const pic = (await agent('/add?caption=Option+A', PNG)).split(' ')[0];
+  const link = (await agent('/add', 'https://example.com/notes')).split(' ')[0];
+  await board.apply([note('note-1', 'Plain words', { x: 0, y: 600 })]);
+  const before = board.items.get(pic);
+
+  assert.equal(await agent(`/edit/${pic}?caption=Option+B`, ''), `${pic} changed.\n`);
+  assert.deepEqual([board.items.get(pic).text, board.items.get(pic).asset, board.items.get(pic).x], ['Option B', before.asset, before.x], 'only the caption');
+  assert.equal(board.history().changes[0].what, 'recaptioned "Option A"');
+  await agent(`/edit/${pic}`, 'Option C'); // new text as the body does the same
+  assert.equal(board.items.get(pic).text, 'Option C');
+  await agent(`/edit/${pic}?caption=`, '');
+  assert.equal(board.items.get(pic).text, undefined, 'caption= with nothing takes it away');
+  assert.equal(board.history().changes[0].what, 'took the caption off "Option C"');
+
+  // With a new file, in one go.
+  await agent(`/edit/${pic}?caption=Option+D`, Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>`));
+  assert.equal(board.items.get(pic).text, 'Option D');
+  assert.notEqual(board.items.get(pic).asset, before.asset);
+  await agent(`/edit/${link}?caption=Meeting+notes`, '');
+  assert.equal(board.items.get(link).text, 'Meeting notes');
+
+  assert.match(await agent('/edit/note-1?caption=Nope', ''), /note-1 is a note, which has no caption\. Send its new text as the body/);
+  assert.match(await agent(`/edit/${pic}?caption=One`, 'Two'), /give the new caption once/);
+  await board.apply([{ op: 'patch', id: pic, set: { mark: 'lock' } }]);
+  assert.match(await agent(`/edit/${pic}?caption=Locked`, ''), /is locked in/);
+  assert.equal(board.items.get(pic).text, 'Option D');
+  assert.match(await agent(''), /edit\/ID\?caption=/, 'the guide says so');
 });

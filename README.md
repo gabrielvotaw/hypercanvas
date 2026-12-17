@@ -53,6 +53,7 @@ Images, videos and sounds can be up to 25 MB each, and 500 MB per board. Back up
 | Circle what you like | `O`, then drag around it. Around a detail, the circle stays as a drawing |
 | Like, cross out, lock in | Select it and press `L`, `X` or `K` |
 | Pin a comment | `C`, then click the spot. Resolved comments fold into a badge like `1 ✓` |
+| Reply | Select a note, picture or comment and press `R`, or **Reply**. A note joined by an arrow appears beside it, ready to write in. In a section, it goes in that section, which grows to fit |
 | Select, move around | `V`, `H`, or hold space and drag |
 | Edit | Double-click, or `Enter` |
 | Straighten an arrow | Click it, then **Make straight** |
@@ -110,7 +111,7 @@ would take, and why, before they do it.
 | `src/server.js` | Pages, live updates and uploads |
 | `src/boards.js` | Keeps the boards on disk |
 | `src/agent.js` | The plain text version of a board, for agents |
-| `src/layout.js` | Finds free spots for what agents add |
+| `public/layout.js` | Finds free spots for replies and for what agents add. The server uses it too |
 | `src/images.js` | Checks and measures images, videos and sounds |
 | `public/app.js` | The canvas |
 | `public/geometry.js` | The shapes of arrows and drawings |
