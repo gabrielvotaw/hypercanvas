@@ -1156,10 +1156,14 @@ function placeActions() {
     if (!r) return;
     b = { ...toWorld(r.x, r.y), w: r.width / view.k, h: r.height / view.k };
   }
-  const half = actions.offsetWidth / 2 + 8;
-  const top = b.y * view.k + view.y - 12, bottom = (b.y + b.h) * view.k + view.y + 12 + actions.offsetHeight;
+  const half = actions.offsetWidth / 2 + 8, high = actions.offsetHeight;
   actions.style.left = `${Math.max(half, Math.min(innerWidth - half, (b.x + b.w / 2) * view.k + view.x))}px`;
-  actions.style.top = `${top > 100 ? top : Math.min(innerHeight - 80, Math.max(100, bottom))}px`;
+  // Above the selection, or below it, but never on it, where it would catch the clicks meant for
+  // it. Clear of the bars at the top and the tools at the bottom when there is room for that.
+  const above = b.y * view.k + view.y - 12 - high, below = (b.y + b.h) * view.k + view.y + 12;
+  const top = [[above, 58], [below, 8, innerHeight - 70], [above, 8], [below, 8, innerHeight - 8]]
+    .find(([y, min, max = Infinity]) => y >= min && y + high <= max)?.[0] ?? 58; // taller than the window: over its top
+  actions.style.top = `${top + high}px`; // it hangs from its bottom edge
 }
 
 // ---------------------------------------------------------------- status
