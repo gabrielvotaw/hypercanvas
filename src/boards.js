@@ -313,10 +313,11 @@ export class Board {
       out.add(id);
       for (const i of all) {
         if (i.on === id || i.re === id || (item.type === 'section' && i.in === id)) take(i.id);
-        // Before answers said what they answer: an agent's note it points to, added after it.
+        // Before answers said what they answer: an agent's note it points to, added after it. Not one
+        // filed in another section, which was put there to stay.
         if (i.type === 'arrow' && i.from === id) {
           const to = this.items.get(i.to);
-          if (to?.agent && to.type !== 'section' && (to.createdAt ?? 0) >= (item.createdAt ?? 0)) take(to.id);
+          if (to?.agent && to.type !== 'section' && (to.createdAt ?? 0) >= (item.createdAt ?? 0) && (!to.in || to.in === item.in)) take(to.id);
         }
       }
     };

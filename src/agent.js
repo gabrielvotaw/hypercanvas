@@ -36,6 +36,7 @@ curl -s -X POST "$BOARD/done/ID"    for feedback that needs no answer
 curl -s -X POST "$BOARD/connect/ID/ID"    draw an arrow
 curl -s -X POST "$BOARD/settle/ID"  put a finished thread away, with its comments and answers.
                                     Only when the person asks: it leaves the board.
+curl -s "$BOARD/settle/ID?dry=1"    see what settle would take, and why, without taking it
 curl -s -X POST "$BOARD/unsettle/ID"    bring a settled thread back where it was, likes and locks
                                     too. ID is the thread's, or that of anything in it.
 Options for add and reply: near=ID, from=ID (adds an arrow), at=X,Y, caption=..., heading=1.
@@ -78,7 +79,8 @@ class Busy extends Error { status = 409; }
 /** Returns text to send, or { wait } for a reply that takes a while. */
 export async function agent(board, url, { method, parts, query, body }) {
   const [command = '', a, b] = parts;
-  const writing = method === 'POST';
+  const dry = command === 'settle' && ['1', 'true', 'yes'].includes(query.get('dry'));
+  const writing = method === 'POST' || dry; // a dry run changes nothing
   const signature = oneLine(query.get('as'), 60) || 'Agent';
   const run = { '': () => guide(board, url), ls, show, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle, unsettle }[command];
   if (!run) throw new NotFound(`there is no "${command}". See ${url}/agent`);
@@ -300,9 +302,31 @@ export async function agent(board, url, { method, parts, query, body }) {
   /** Puts a finished thread away: off the board, but kept where people can read it and bring it back. */
   async function settle() {
     const item = need(a);
+    if (dry) return preview(item);
     free(board.threadOf([a]).map((i) => i.id));
     const record = await board.settle([a], signature);
     return `${label(item)} settled, with ${record.items.length - 1} ${record.items.length === 2 ? 'thing' : 'things'} that went with it. People can bring it back from History on the board, and you with unsettle/${record.id}.\n`;
+  }
+
+  /** What settling `item` would take with it, and why each thing goes. Changes nothing. */
+  function preview(item) {
+    const thread = board.threadOf([item.id]), taken = new Set(thread.map((i) => i.id));
+    const why = (i) => {
+      if (i.id === item.id) return 'what you named';
+      if (i.on && taken.has(i.on)) return `a comment on ${i.on}`;
+      if (i.re && taken.has(i.re)) return `an answer to ${i.re}`;
+      if (i.in && taken.has(i.in)) return `in the section ${i.in}`;
+      const from = thread.find((x) => x.type === 'arrow' && x.to === i.id && taken.has(x.from));
+      return from ? `an agent's note that an arrow from ${from.from} leads to` : 'it goes with the rest';
+    };
+    const things = thread.filter((i) => i.type !== 'arrow'), arrows = thread.length - things.length;
+    const busy = thread.map((i) => board.busyWith(i.id) && i.id).filter(Boolean);
+    return [
+      `Settling ${item.id} would put away ${things.length} ${things.length === 1 ? 'thing' : 'things'}${arrows ? ` and ${arrows} ${arrows === 1 ? 'arrow' : 'arrows'}` : ''}:`,
+      ...things.map((i) => `  ${line(url, i, board)}\n      ${why(i)}${i.in && !taken.has(i.in) ? `, now in the section ${i.in}` : ''}`),
+      busy.length ? `Someone is busy with ${busy.join(', ')}, so settle is turned down until they are done.` : '',
+      `Nothing has changed. To settle it: curl -s -X POST "${url}/agent/settle/${item.id}"`,
+    ].filter(Boolean).join('\n') + '\n';
   }
 
   /** Brings a settled thread back where it was, as it was. `a` is the thread's id or that of anything in it. */

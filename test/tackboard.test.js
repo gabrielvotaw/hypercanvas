@@ -666,3 +666,37 @@ test('an agent can bring back a settled thread, likes and locks too', async (t) 
   assert.match(await agent('/unsettle/nope', ''), /nothing settled has the id nope/);
   assert.equal((await post(`${base}/agent/unsettle/nope`, '')).status, 404);
 });
+
+test('an agent can see what settle would take, and why, before taking it', async (t) => {
+  const { board, agent } = await site(t);
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', text: 'Findings', x: 600, y: 0, w: 640, h: 300 } },
+    note('note-1', 'Which logo?', { x: 0, y: 0, open: true }),
+    note('note-2', 'Unrelated', { x: 0, y: 600 }),
+    { op: 'put', item: { id: 'pin-1', type: 'pin', on: 'note-1', text: 'Soon please', x: 10, y: 10 } },
+  ]);
+  const answer = (await agent('/reply/note-1', 'The round one')).split(' ')[0];
+  const finding = (await agent('/add?from=note-1&in=sec-1', 'Round logos tested better')).split(' ')[0];
+  const nearby = (await agent('/add?from=note-1', 'More on logos tomorrow')).split(' ')[0];
+  const before = JSON.stringify(board.all());
+
+  const out = await agent('/settle/note-1?dry=1'); // a plain GET is fine, since it changes nothing
+  assert.match(out, /^Settling note-1 would put away 4 things and 3 arrows:\n/);
+  assert.match(out, /note-1 {2}note {2}Which logo\?.*\n {6}what you named\n/);
+  assert.match(out, /pin-1 {2}pin on note-1 .*\n {6}a comment on note-1\n/);
+  assert.match(out, new RegExp(`${answer} .*\\n {6}an answer to note-1\\n`));
+  assert.match(out, new RegExp(`${nearby} .*\\n {6}an agent's note that an arrow from note-1 leads to\\n`));
+  assert.doesNotMatch(out, new RegExp(`note-2|Findings|${finding} `), 'what is filed in another section stays');
+  assert.match(out, /Nothing has changed\. To settle it: curl -s -X POST ".*\/agent\/settle\/note-1"\n$/);
+  assert.equal(JSON.stringify(board.all()), before, 'nothing changed');
+  assert.equal(board.settled.length, 0);
+  assert.match(await agent('/settle/note-1?dry=1', ''), /would put away 4 things/, 'as a POST too');
+  assert.match(await agent('/settle/note-1'), /changes the board, so send it as a POST/, 'only a dry run is a GET');
+
+  // Settled, the finding stays in its section. The arrow to it goes, and comes back with the thread.
+  await agent('/settle/note-1', '');
+  assert.equal(board.items.get(finding).in, 'sec-1');
+  assert.ok(!board.all().some((i) => i.type === 'arrow'));
+  await agent('/unsettle/note-1', '');
+  assert.ok(board.all().some((i) => i.type === 'arrow' && i.from === 'note-1' && i.to === finding));
+});
