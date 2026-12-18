@@ -746,3 +746,44 @@ test('an agent can change a caption on its own, or take it away', async (t) => {
   assert.equal(board.items.get(pic).text, 'Option D');
   assert.match(await agent(''), /edit\/ID\?caption=/, 'the guide says so');
 });
+
+test('an agent can swap the file of a locked-in picture when asked, and it stays locked', async (t) => {
+  const { board, agent, post, base } = await site(t);
+  const pic = (await agent('/add?caption=Home+screen', PNG)).split(' ')[0];
+  await board.apply([{ op: 'patch', id: pic, set: { mark: 'lock' } }]);
+  const before = board.items.get(pic);
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>');
+
+  assert.match(await agent(`/edit/${pic}`, svg), /is locked in\. If the person asked you to swap its file, send it again with locked=1/);
+  assert.equal(board.items.get(pic).asset, before.asset);
+
+  assert.equal(await agent(`/edit/${pic}?locked=1`, svg), `${pic} changed.\n`);
+  const after = board.items.get(pic);
+  assert.notEqual(after.asset, before.asset);
+  assert.deepEqual([after.mark, after.text, after.x, after.y, after.w], ['lock', 'Home screen', before.x, before.y, before.w], 'only the file');
+
+  // Nothing else gets past the lock with it.
+  assert.match(await agent(`/edit/${pic}?locked=1&caption=New`, svg), /is locked in\. Ask the person to unlock it/);
+  assert.match(await agent(`/edit/${pic}?locked=1&at=500,500`, ''), /is locked in\. Ask the person to unlock it/);
+  assert.match(await agent(`/edit/${pic}?locked=1`, 'New caption'), /is locked in\. Ask the person to unlock it/);
+  assert.equal(board.items.get(pic).asset, after.asset);
+
+  // It is in History, where people can undo it.
+  const [change] = board.history().changes;
+  assert.match(change.what, /^swapped the file of "Home screen"/);
+  await post(`${base}/undo`, { id: change.id });
+  assert.deepEqual([board.items.get(pic).asset, board.items.get(pic).mark], [before.asset, 'lock']);
+});
+
+test('moving a picture, sound or link keeps its caption', async (t) => {
+  const { board, agent } = await site(t);
+  const pic = (await agent('/add?caption=Option+1', PNG)).split(' ')[0];
+  const link = (await agent('/add?caption=Notes', 'https://example.com/notes')).split(' ')[0];
+  const sec = (await agent('/add?section=1', 'Outfits')).split(' ')[0];
+  const captions = () => [board.items.get(pic).text, board.items.get(link).text];
+  for (const step of [`/edit/${pic}?in=${sec}`, `/edit/${link}?in=${sec}`, `/tidy/${sec}`, `/edit/${pic}?in=none`, `/edit/${link}?at=900,900`]) {
+    await agent(step, '');
+    assert.deepEqual(captions(), ['Option 1', 'Notes'], `after ${step}`);
+  }
+  assert.match(board.history().changes[0].what, /^moved "Notes"/, 'a move is called a move');
+});

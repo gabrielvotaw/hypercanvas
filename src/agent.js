@@ -32,6 +32,8 @@ curl -s "$BOARD/add?near=ID" --data-binary "A finding"
 curl -s "$BOARD/add?from=ID&caption=Option+A" --data-binary @option-a.png
 curl -s "$BOARD/edit/ID" --data-binary "New text"
 curl -s "$BOARD/edit/ID" --data-binary @better.png     swap the picture, video or sound for a new file
+curl -s "$BOARD/edit/ID?locked=1" --data-binary @new.png   the same for one that is locked in, which stays
+                                    locked. Only when the person asks you to.
 curl -s -X POST "$BOARD/edit/ID?caption=Option+B"   the caption of a picture, video, sound or link.
                                     caption= with nothing after it takes the caption away. New text as
                                     the body does the same, and caption= goes with a new file too.
@@ -217,11 +219,16 @@ export async function agent(board, url, { method, parts, query, body }) {
     const titled = before.asset || before.type === 'link'; // their text is a caption
     if (captioned && !titled) throw new Error(`${a} is a ${before.type}, which has no caption. Send its new text as the body.`);
     if (captioned && text) throw new Error('give the new caption once: as caption=... or as the body, not both');
-    const caption = captioned ? query.get('caption').trim() || null : titled ? text : undefined;
+    // No text means the caption stays: a move sends no body. Only caption= with nothing takes it away.
+    const caption = captioned ? query.get('caption').trim() || null : titled && text ? text : undefined;
     if (!at && !text && !into && !file && !captioned) throw new Error('nothing to change. Send new text or a new file as the body, caption=..., at=X,Y, or in=SECTION.');
     if (at && into) throw new Error('give at=X,Y or in=SECTION, not both');
     if (file && !before.asset) throw new Error(`${a} is a ${before.type}, so it has no file to swap. Add the file as a new item instead.`);
-    if (before.mark === 'lock' && (at || text || file || captioned)) throw new Error(`${a} is locked in. Ask the person to unlock it on the board first. Putting it in a section with in=ID still works.`);
+    if (before.mark === 'lock' && (at || text || captioned)) throw new Error(`${a} is locked in. Ask the person to unlock it on the board first. Putting it in a section with in=ID still works.`);
+    // A locked picture keeps its place, caption and lock, but a newer file can go in when the person asks.
+    if (before.mark === 'lock' && file && !['1', 'true', 'yes'].includes(query.get('locked'))) {
+      throw new Error(`${a} is locked in. If the person asked you to swap its file, send it again with locked=1: it stays locked, where it is. Otherwise ask them to unlock it first.`);
+    }
     const others = board.all().filter((i) => i.id !== a), sections = others.filter((i) => i.type === 'section');
     let to = at, said = `${a} changed.`;
     let what = file ? `swapped the file of ${label(before)}` : caption !== undefined ? `${caption ? 'recaptioned' : 'took the caption off'} ${label(before)}` : text ? `rewrote ${label(before)}` : `moved ${label(before)}`;

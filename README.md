@@ -72,7 +72,8 @@ the section and press **Tidy**: what it holds goes in rows, in the order it read
 in around it. Deleting a section keeps what was in it.
 
 Locked items can't be moved, edited or deleted until someone unlocks them, but they travel with their
-section, and agents can still file them into one. Sound only plays for the person who
+section, and agents can still file them into one. When you ask, an agent can also put a newer file in a
+locked picture, video or sound, which stays locked where it is. Sound only plays for the person who
 pressed play, and one thing plays at a time.
 
 While someone writes in or moves something, everyone else sees their name on it, and it can't be moved,
