@@ -930,7 +930,7 @@ function edit(id) {
   words.textContent = startedFrom = items.get(id).text ?? '';
   try { words.contentEditable = 'plaintext-only'; } catch { words.contentEditable = 'true'; }
   render();
-  words.focus();
+  words.focus({ preventScroll: true }); // the view moves itself; a scrolled board would be out of step with it
   getSelection().selectAllChildren(words);
   getSelection().collapseToEnd();
   announce();
@@ -970,6 +970,9 @@ function stopEditing() {
   render();
   release();
 }
+// The view is moved with pan and zoom alone. The browser scrolls the board to show what gets focus,
+// such as a note or a button off screen, which would shift everything under the pointer: undo that.
+board.addEventListener('scroll', () => { board.scrollTop = 0; board.scrollLeft = 0; });
 world.addEventListener('input', () => { measure(); for (const i of items.values()) if (isLine(i)) paintLine(els.get(i.id), i); });
 world.addEventListener('focusout', (e) => { if (editing && e.target.closest('[data-id]')?.dataset.id === editing && document.hasFocus()) stopEditing(); });
 addEventListener('pagehide', stopEditing);
