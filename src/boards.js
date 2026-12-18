@@ -25,7 +25,8 @@ const MAX_ITEMS = 10_000;
 const MAX_BOARD_BYTES = 500 * 1024 * 1024;
 const KEEP_SNAPSHOTS = 200;
 const KEEP_CHANGES = 300;   // agents' changes that can still be undone
-const KEEP_SETTLED = 2000;  // settled threads
+const KEEP_SETTLED = 2000;
+export const AGENT_BUSY = 120_000; // an agent that made a request this recently is still working  // settled threads
 
 export const newId = () => Date.now().toString(36).slice(-6) + randomBytes(3).toString('hex').slice(0, 4);
 export const oneLine = (text, max) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -130,6 +131,7 @@ export class Board {
     this.present = new Map();  // page -> { name, doing, ids, until }: who is busy with what, never saved
     this.flagged = new Map();  // item id -> when it began to need an agent, for the inbox watch
     this.inboxShownAt = 0;     // when an agent last read the inbox
+    this.agents = new Map();   // name -> { at, watching }: agents that came, never saved
   }
 
   all() { return [...this.items.values()]; }
@@ -158,6 +160,22 @@ export class Board {
     if (this.present.size) { this.sweep = setTimeout(() => this.forget(), 1000); this.sweep.unref?.(); }
   }
   /** Who is busy with what: [{ page, name, doing, ids }]. */
+  /**
+   * An agent named `name` made a request. `watching` is 1 when it opens a watch and -1 when that ends.
+   * Pages are told when what they show would change: an agent new, back after a while, or watching.
+   */
+  agentSeen(name, watching = 0) {
+    const was = this.agents.get(name), now = Date.now();
+    const agent = { at: now, watching: Math.max(0, (was?.watching ?? 0) + watching) };
+    this.agents.set(name, agent);
+    if (!was || watching || now - was.at > AGENT_BUSY / 2) this.tell('agents', this.agentsNow());
+  }
+  /** For pages: who came, how long ago in ms (clocks differ), and who is watching now. */
+  agentsNow() {
+    const now = Date.now();
+    return [...this.agents].map(([name, { at, watching }]) => ({ name, ago: now - at, watching: watching > 0 }));
+  }
+
   whoIsBusy() { return [...this.present].map(([page, { name, doing, ids }]) => ({ page, name, doing, ids })); }
   tellBusy() { this.tell('busy', this.whoIsBusy()); }
   /** Who is writing in or moving item `id`, if anyone: { name, doing }. */

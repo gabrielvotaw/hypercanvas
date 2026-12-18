@@ -313,7 +313,9 @@ test('an agent moves what is on the board into a section and out again, locked o
   assert.equal(n2.mark, 'lock');
   assert.match(await agent(`/edit/note-2?in=${sect}`, ''), /already/);
   assert.match(await agent('/edit/note-2', 'new words'), /locked in/);
-  assert.match(await agent('/edit/note-2?at=5,5', ''), /locked in/);
+  assert.match(await agent('/edit/note-2?at=2000,2000', ''), /changed/, 'but it can be moved');
+  assert.deepEqual([board.items.get('note-2').x, board.items.get('note-2').in, board.items.get('note-2').mark], [2000, undefined, 'lock']);
+  assert.deepEqual([board.items.get('pin-1').x - 2000, board.items.get('pin-1').y - 2000], [10, 10], 'with its pin');
 
   assert.match(await agent('/edit/note-1?in=none', ''), /taken out/);
   const out = board.items.get('note-1');
@@ -747,32 +749,22 @@ test('an agent can change a caption on its own, or take it away', async (t) => {
   assert.match(await agent(''), /edit\/ID\?caption=/, 'the guide says so');
 });
 
-test('an agent can swap the file of a locked-in picture when asked, and it stays locked', async (t) => {
-  const { board, agent, post, base } = await site(t);
+test('a locked-in picture keeps its file and caption, and agents can still move it', async (t) => {
+  const { board, agent } = await site(t);
   const pic = (await agent('/add?caption=Home+screen', PNG)).split(' ')[0];
   await board.apply([{ op: 'patch', id: pic, set: { mark: 'lock' } }]);
-  const before = board.items.get(pic);
+  const before = JSON.stringify(board.items.get(pic));
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>');
+  for (const [step, body] of [[`/edit/${pic}`, svg], [`/edit/${pic}?locked=1`, svg], [`/edit/${pic}?caption=New`, ''], [`/edit/${pic}?at=500,500`, 'New caption']]) {
+    assert.match(await agent(step, body), /is locked in\. Ask the person to unlock it/, step);
+  }
+  assert.match(await agent(`/rm/${pic}`, ''), /is locked in/);
+  assert.equal(JSON.stringify(board.items.get(pic)), before);
 
-  assert.match(await agent(`/edit/${pic}`, svg), /is locked in\. If the person asked you to swap its file, send it again with locked=1/);
-  assert.equal(board.items.get(pic).asset, before.asset);
-
-  assert.equal(await agent(`/edit/${pic}?locked=1`, svg), `${pic} changed.\n`);
-  const after = board.items.get(pic);
-  assert.notEqual(after.asset, before.asset);
-  assert.deepEqual([after.mark, after.text, after.x, after.y, after.w], ['lock', 'Home screen', before.x, before.y, before.w], 'only the file');
-
-  // Nothing else gets past the lock with it.
-  assert.match(await agent(`/edit/${pic}?locked=1&caption=New`, svg), /is locked in\. Ask the person to unlock it/);
-  assert.match(await agent(`/edit/${pic}?locked=1&at=500,500`, ''), /is locked in\. Ask the person to unlock it/);
-  assert.match(await agent(`/edit/${pic}?locked=1`, 'New caption'), /is locked in\. Ask the person to unlock it/);
-  assert.equal(board.items.get(pic).asset, after.asset);
-
-  // It is in History, where people can undo it.
-  const [change] = board.history().changes;
-  assert.match(change.what, /^swapped the file of "Home screen"/);
-  await post(`${base}/undo`, { id: change.id });
-  assert.deepEqual([board.items.get(pic).asset, board.items.get(pic).mark], [before.asset, 'lock']);
+  // But an agent can move it, to organize the board.
+  assert.equal(await agent(`/edit/${pic}?at=500,500`, ''), `${pic} changed.\n`);
+  const moved = board.items.get(pic);
+  assert.deepEqual([moved.x, moved.y, moved.mark, moved.text, moved.asset], [500, 500, 'lock', 'Home screen', JSON.parse(before).asset]);
 });
 
 test('moving a picture, sound or link keeps its caption', async (t) => {
@@ -786,4 +778,29 @@ test('moving a picture, sound or link keeps its caption', async (t) => {
     assert.deepEqual(captions(), ['Option 1', 'Notes'], `after ${step}`);
   }
   assert.match(board.history().changes[0].what, /^moved "Notes"/, 'a move is called a move');
+});
+
+test('pages are told which agents are here, working or watching', async (t) => {
+  const { board, agent } = await site(t);
+  board.quietFor = 10;
+  const told = [];
+  board.watchers.add((event, data) => { if (event === 'agents') told.push(data); });
+  assert.deepEqual(board.agentsNow(), []);
+
+  await agent('/ls?as=Claude');
+  assert.deepEqual(board.agentsNow().map(({ name, watching }) => [name, watching]), [['Claude', false]]);
+  assert.ok(board.agentsNow()[0].ago < 1000);
+  await agent('/ls?as=Claude');
+  assert.equal(told.length, 1, 'only a change the page would show is told');
+
+  const watch = agent('/inbox?wait=1&as=Claude');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(board.agentsNow()[0].watching, true);
+  await board.apply([note('note-1', 'A question', { open: true })]);
+  await watch;
+  assert.equal(board.agentsNow()[0].watching, false, 'the watch ended');
+  assert.equal(told.length, 3);
+
+  await agent('/ls'); // no name
+  assert.deepEqual(board.agentsNow().map((a) => a.name), ['Claude', 'Agent']);
 });

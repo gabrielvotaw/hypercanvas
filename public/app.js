@@ -1190,7 +1190,26 @@ async function copy(text, message) {
 const link = location.origin + base;
 const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
 $('#copy-link').onclick = () => copy(link, local ? 'Copied. This link only works on this computer until Tackboard is hosted.' : 'Copied. Anyone with this link can edit the board.');
-$('#agent-link').onclick = () => copy(
+// Agents that came: working (a request in the last two minutes), watching (a watch is open), or gone.
+const agentLink = $('#agent-link'), AGENT_BUSY = 120_000;
+let agentsHere = []; // { name, at, watching }, `at` in this browser's clock
+const listed = (names) => (names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+function showAgents() {
+  const who = (a) => (a.name === 'Agent' ? 'An agent' : a.name), now = Date.now();
+  const watching = agentsHere.filter((a) => a.watching).map(who);
+  const working = agentsHere.filter((a) => !a.watching && now - a.at < AGENT_BUSY).map(who);
+  const last = agentsHere.toSorted((a, b) => b.at - a.at)[0];
+  const parts = [[working, 'working'], [watching, 'watching']].filter(([names]) => names.length)
+    .map(([names, doing]) => `${listed(names)} ${names.length > 1 ? 'are' : 'is'} ${doing}`);
+  const text = parts.length ? parts.join(', ') : last ? `${who(last)} was here ${ago(last.at)}` : 'Connect an agent';
+  const state = working.length ? 'working' : watching.length ? 'watching' : last ? 'idle' : '';
+  agentLink.className = state;
+  agentLink.querySelector('.dot').hidden = !working.length && !watching.length;
+  agentLink.querySelector('.what').textContent = text;
+  agentLink.setAttribute('aria-label', `${text}. Copy the text that connects a coding agent to this board`);
+}
+setInterval(showAgents, 15_000); // "working" runs out, "was here" moves on
+agentLink.onclick = () => copy(
   `Use our shared board. Read ${link}/agent with curl and follow what it says, then respond to what's in the inbox.`,
   'Copied. Paste it into your coding agent.');
 
@@ -1461,6 +1480,10 @@ events.onerror = () => setConnected(false);
 events.addEventListener('items', (e) => receive(JSON.parse(e.data)));
 events.addEventListener('name', (e) => showName(JSON.parse(e.data)));
 events.addEventListener('history', () => loadHistory());
+events.addEventListener('agents', (e) => {
+  agentsHere = JSON.parse(e.data).map(({ name, ago: was, watching }) => ({ name, at: Date.now() - was, watching }));
+  showAgents();
+});
 events.addEventListener('busy', (e) => {
   others.clear();
   for (const p of JSON.parse(e.data)) if (p.page !== page) for (const id of p.ids) others.set(id, p);

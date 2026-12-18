@@ -211,7 +211,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   #history { top: 58px; left: 12px; width: auto; }
   #search { max-width: calc(100vw - 24px); } #search input { width: 0; flex: 1; min-width: 90px; }
   #map canvas { display: none; } #map div { border: 0; } #map { bottom: 70px; }
-  #title span, #my-name, #agent-link { display: none; } #status { max-width: 60vw; }
+  #title span, #my-name, #agent-link:not(.working, .watching) { display: none; } #agent-link .what { display: none; } #agent-link .dot { margin: 0; } #status { max-width: 60vw; }
   #title { max-width: calc(100vw - 130px) !important; }
   #map button { min-width: 40px; height: 36px; } #zoom-level { min-width: 56px; }
   #tools button { width: 37px; height: 42px; } #tools i { margin: 6px 1px; }
@@ -277,4 +277,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .item > .who::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: busy 1.2s ease-in-out infinite; }
 @keyframes busy { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .item > .who::before { animation: none; } }
+/* Agents that are here: working pulses, watching holds still. */
+#agent-link { display: flex; align-items: center; max-width: 340px; } #agent-link .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#agent-link .dot { flex: none; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--agent-line); }
+#agent-link.working .dot { animation: busy 1.2s ease-in-out infinite; } #agent-link.idle .what { color: var(--soft); }
+@media (prefers-reduced-motion: reduce) { #agent-link.working .dot { animation: none; } }
 .pin.item > .who { left: 12px; transform: translateX(-50%); } /* a pin is drawn at the same size at every zoom already */

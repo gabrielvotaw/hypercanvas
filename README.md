@@ -71,9 +71,9 @@ comes back in. Room nothing filled is left alone, and so is what it pushed. To c
 the section and press **Tidy**: what it holds goes in rows, in the order it reads, and the section closes
 in around it. Deleting a section keeps what was in it.
 
-Locked items can't be moved, edited or deleted until someone unlocks them, but they travel with their
-section, and agents can still file them into one. When you ask, an agent can also put a newer file in a
-locked picture, video or sound, which stays locked where it is. Sound only plays for the person who
+Locked items can't be edited or deleted until someone unlocks them. People can't drag them either, so
+nothing knocks them out of place, but they travel with their section, and agents can still move them
+to organize the board. Sound only plays for the person who
 pressed play, and one thing plays at a time.
 
 While someone writes in or moves something, everyone else sees their name on it, and it can't be moved,
@@ -88,6 +88,10 @@ other version is kept as a note beside it.
 Press **Connect an agent** and paste what it copies into any agent that can run `curl`.
 The link tells it how to read the board, answer your marks and watch for new ones. It sees the questions you
 ask, the comments you pin, and what you like, cross out or lock in.
+
+Once an agent comes, the button says so: "Claude is working" for two minutes after its last request,
+"Claude is watching" while it waits for your next mark, then "Claude was here 20 min ago". Pressing it
+still copies the text, to connect another agent.
 
 Select a note and press **Ask an agent** to tag it "Waiting for agent". Those notes are the open marks
 counted in the top left. Click the count to jump through them.

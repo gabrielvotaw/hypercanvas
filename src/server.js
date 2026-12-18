@@ -110,6 +110,7 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
     const tell = (event, detail) => res.write(`event: ${event}\ndata: ${JSON.stringify(detail)}\n\n`);
     board.watchers.add(tell);
     tell('busy', board.whoIsBusy());
+    tell('agents', board.agentsNow());
     gone.addEventListener('abort', () => {
       board.watchers.delete(tell);
       // A page that is gone is not busy any more.
