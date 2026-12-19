@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
+import { Notifications } from './wake.js';
 import { box } from '../public/layout.js';
 import { canHold, settle } from '../public/sections.js';
 import { ASSET_NAME, MAX_ASSET_BYTES, SUPPORTED, assetName, dimensions, isSound, sniff } from './images.js';
@@ -107,7 +108,12 @@ export class Boards {
     for (const file of await fs.readdir(path.join(dir, 'assets')).catch(() => [])) {
       board.bytes += (await fs.stat(path.join(dir, 'assets', file))).size;
     }
+    board.notifications.scheduleResume();
     return board;
+  }
+
+  async stopNotifications() {
+    for (const loading of this.loaded.values()) (await loading)?.notifications.stop();
   }
 
   /** Wait until everything is on disk. */
@@ -117,7 +123,7 @@ export class Boards {
 }
 
 export class Board {
-  constructor(id, dir, { name, items = [], settled = [], changes = [] }) {
+  constructor(id, dir, { name, items = [], settled = [], changes = [], notifications }) {
     this.id = id;
     this.dir = dir;
     this.name = name;
@@ -129,7 +135,7 @@ export class Board {
     this.bytes = 0;
     this.watchers = new Set(); // called with (event, data) on every change
     this.present = new Map();  // page -> { name, doing, ids, until }: who is busy with what, never saved
-    this.flagged = new Map();  // item id -> when it began to need an agent, for the inbox watch
+    this.notifications = new Notifications(this, notifications);
     this.inboxShownAt = 0;     // when an agent last read the inbox
     this.agents = new Map();   // name -> { at, watching }: agents that came, never saved
   }
@@ -187,7 +193,7 @@ export class Board {
    * In a patch, null removes a field, and `was` is the text the person started from.
    * Returns the items as saved, null for deleted ones, once they are on disk.
    */
-  async apply(ops, { agent, what } = {}) {
+  async apply(ops, { agent, what, feedback = !agent } = {}) {
     const saved = {}, now = Date.now();
     // Check everything first, so a bad change can't leave half of a batch behind.
     const next = new Map();
@@ -227,9 +233,6 @@ export class Board {
       saved[id] = item;
       const old = this.items.get(id);
       changed[id] = [old ?? null, item];
-      // When it started to need an agent: asked, marked, or its words changed while it waits.
-      if (item && (item.open || item.fresh) && (!old || ['open', 'fresh', 'mark', 'text'].some((k) => old[k] !== item[k]))) this.flagged.set(id, now);
-      if (!item || !(item.open || item.fresh)) this.flagged.delete(id);
       if (item) this.items.set(id, item); else this.items.delete(id);
     }
     if (next.size && agent) {
@@ -239,6 +242,7 @@ export class Board {
       this.tell('history', null);
     }
     if (next.size) {
+      this.notifications.update(changed, feedback);
       this.tell('items', { put: [...next.values()].filter(Boolean), del: [...next].filter(([, i]) => !i).map(([id]) => id) });
       await this.save();
     }
@@ -314,7 +318,7 @@ export class Board {
     }
     for (const id of going.keys()) ops.push({ op: 'del', id });
     if (back) entry.undone = Date.now(); else delete entry.undone;
-    if (ops.length) await this.apply(ops); else await this.save();
+    if (ops.length) await this.apply(ops, { feedback: false }); else await this.save();
     this.tell('history', null);
     return { kept };
   }
@@ -373,7 +377,7 @@ export class Board {
       .map((i) => (i.in && !there(i.in) ? { ...i, in: undefined } : i)); // its section is gone
     this.settled.splice(at, 1);
     try {
-      await this.apply(this.withRoom(items.map((item) => ({ op: 'put', item })), [...new Set(items.map((i) => i.in))]));
+      await this.apply(this.withRoom(items.map((item) => ({ op: 'put', item })), [...new Set(items.map((i) => i.in))]), { feedback: false });
     } catch (err) { this.settled.splice(at, 0, record); throw err; }
     this.tell('history', null);
     return items.map((i) => i.id);
@@ -420,7 +424,7 @@ export class Board {
         this.unsaved = false;
         const file = path.join(this.dir, 'board.json');
         await this.#snapshot(file);
-        await fs.writeFile(`${file}.tmp`, JSON.stringify({ name: this.name, items: this.all(), settled: this.settled, changes: this.changes }, null, 1));
+        await fs.writeFile(`${file}.tmp`, JSON.stringify({ name: this.name, items: this.all(), settled: this.settled, changes: this.changes, notifications: this.notifications }, null, 1));
         await patiently(() => fs.rename(`${file}.tmp`, file));
       }
     })().finally(() => { this.saving = null; });

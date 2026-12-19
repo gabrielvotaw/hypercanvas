@@ -18,7 +18,7 @@ export function arrowPath(a, b, straight) {
     start = edge(a, ...cb, PAD); end = edge(b, ...ca, PAD);
     angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
   } else {
-    // Leave and arrive at right angles, through the sides that face each other.
+    // Normally leave and arrive through facing sides.
     const down = gapY >= Math.min(gapX, 48); // up and down when there is room, so fans stay tidy
     const axis = down ? 1 : 0, side = down ? 'h' : 'w', dir = Math.sign(cb[axis] - ca[axis]) || 1;
     start = [...ca]; end = [...cb];
@@ -27,7 +27,18 @@ export function arrowPath(a, b, straight) {
     const along = Math.abs(end[axis] - start[axis]), across = Math.abs(end[1 - axis] - start[1 - axis]);
     const pull = Math.max(along * .5, Math.min(across * .3, 70));
     const c1 = [...start], c2 = [...end];
-    c1[axis] += dir * pull; c2[axis] -= dir * pull;
+    const verticalRoom = Math.abs(cb[1] - ca[1]) - a.h / 2 - PAD;
+    if (!down && verticalRoom >= 24 && across > 1.5 * gapX) {
+      // A steep sideways S would squeeze through the gap. Turn once in the open
+      // space above or below the source, still entering the target from the side.
+      const dy = Math.sign(cb[1] - ca[1]);
+      start = [ca[0], ca[1] + dy * (a.h / 2 + PAD)];
+      c1[0] = start[0];
+      c1[1] = start[1] + dy * verticalRoom * .55;
+      c2[0] -= (end[0] - start[0]) * .55;
+    } else {
+      c1[axis] += dir * pull; c2[axis] -= dir * pull;
+    }
     bend = `C${c1.map(round)} ${c2.map(round)} `;
     angle = down ? dir * Math.PI / 2 : (dir > 0 ? 0 : Math.PI);
   }

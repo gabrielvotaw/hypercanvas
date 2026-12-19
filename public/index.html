@@ -32,8 +32,26 @@
   <button id="my-name" title="Shown on what you add. Optional."></button>
   <input id="my-name-input" aria-label="Your name" placeholder="Your name" maxlength="60" hidden>
   <button id="agent-link" title="Copy the text that connects a coding agent to this board"><span class="dot" hidden></span><span class="what">Connect an agent</span></button>
+  <button id="notify-open" popovertarget="notifications" title="Pause agent notifications" aria-label="Pause agent notifications">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0114 0v4l2 4H3l2-4zM10 21h4"/><path class="slash" d="M2 2l20 20"/></svg>
+    <span hidden>Paused</span>
+  </button>
   <button id="copy-link">Copy link</button>
 </div>
+
+<aside id="notifications" popover aria-labelledby="notify-title">
+  <h2 id="notify-title">Pause agent notifications</h2>
+  <p aria-live="polite"></p>
+  <div id="pause-choices">
+    <button data-action="15m">For 15 minutes</button>
+    <button data-action="1h">For 1 hour</button>
+    <button data-action="indefinite">Until I resume</button>
+  </div>
+  <div id="resume-choices" hidden>
+    <button data-action="send">Send feedback now</button>
+    <button data-action="resume">Resume notifications</button>
+  </div>
+</aside>
 
 <div id="search" role="search" hidden>
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.3 15.3L20 20"/></svg>

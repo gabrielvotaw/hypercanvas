@@ -175,6 +175,18 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #my-name-input { width: 150px; border: 0; background: none; font: inherit; color: inherit; outline: 2px solid var(--select); border-radius: 7px 0 0 7px; }
 #status #copy-link { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 #status #copy-link:hover { background: color-mix(in srgb, var(--accent) 88%, var(--panel)); } #copy-link:focus-visible { outline-color: var(--on-accent); }
+#notify-open { display: flex; gap: 6px; align-items: center; }
+#notify-open svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#notify-open:not(.paused) .slash { display: none; }
+#status #notify-open.paused { background: #ffdf89; color: #503309; font-weight: 600; }
+#notifications { position: fixed; inset: 58px 12px auto auto; margin: 0; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--edge); border-radius: 10px; box-shadow: var(--lift); padding: 8px; width: min(300px, 94vw); max-height: calc(100dvh - 70px); }
+#notifications h2 { margin: 4px 8px; font-size: 15px; }
+#notifications p { margin: 4px 8px 10px; color: var(--soft); font-size: 13px; }
+#notifications button { display: block; width: 100%; text-align: left; padding: 8px; border-radius: 6px; }
+#notifications button:enabled:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#notifications button:disabled { cursor: default; opacity: .55; }
+#notifications [data-action=resume] { font-weight: 600; }
 #trouble { padding: 7px 12px; color: var(--marker); border-right: 1px solid var(--edge); }
 
 #tools { bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; padding: 4px; gap: 2px; box-shadow: var(--lift); }
@@ -194,6 +206,19 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #actions { display: flex; transform: translate(-50%, -100%); box-shadow: var(--lift); overflow: hidden; white-space: nowrap; }
 #actions button { padding: 6px 12px; outline-offset: -3px; } #actions button + button { border-left: 1px solid var(--edge); }
 #actions button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.note.editing .foot { margin: 4px -7px -5px 0; }
+.note.editing .waiting { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.note.editing.only.selected .grip { display: none; }
+.dictate { display: flex; align-items: center; justify-content: center; margin-left: auto; flex: none; width: 30px; height: 30px; border-radius: 15px; }
+.dictate:hover, .dictate.listening { background: color-mix(in srgb, currentColor 9%, transparent); }
+.dictate:not(.listening) span { display: none; }
+.dictate svg { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.note .foot:has(.dictate.listening) :is(.by, .waiting) { display: none; }
+.dictate.listening { width: 100%; gap: 6px; padding: 0 7px; }
+.dictate.listening svg { order: 1; margin-left: auto; color: #b32231; }
+.dictate span { overflow: hidden; text-overflow: ellipsis; }
+.dictate .transcript { flex: 1; opacity: .75; font-style: italic; }
+.dictate .transcript:empty { display: none; }
 
 #toast { left: 50%; bottom: 76px; transform: translateX(-50%); padding: 9px 14px; max-width: min(90vw, 460px); background: var(--ink); color: var(--paper); border: 0; }
 #empty { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; padding: 24px; text-align: center; font-size: 18px; color: var(--soft); }
@@ -212,7 +237,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   #search { max-width: calc(100vw - 24px); } #search input { width: 0; flex: 1; min-width: 90px; }
   #map canvas { display: none; } #map div { border: 0; } #map { bottom: 70px; }
   #title span, #my-name, #agent-link:not(.working, .watching) { display: none; } #agent-link .what { display: none; } #agent-link .dot { margin: 0; } #status { max-width: 60vw; }
-  #title { max-width: calc(100vw - 130px) !important; }
+  #title { max-width: calc(40vw - 32px) !important; }
+  #status button { padding-inline: 7px; }
+  #notify-open span { display: none; }
+  #status #copy-link { white-space: nowrap; }
   #map button { min-width: 40px; height: 36px; } #zoom-level { min-width: 56px; }
   #tools button { width: 37px; height: 42px; } #tools i { margin: 6px 1px; }
 

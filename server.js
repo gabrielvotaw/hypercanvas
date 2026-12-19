@@ -3,13 +3,15 @@ import { serve } from './src/server.js';
 
 // Hosts set PORT. Without it this is someone's own computer, so stay private to it.
 const { PORT, HOST, TACKBOARD_DATA = 'data', TACKBOARD_KEY } = process.env;
+const port = PORT ? Number(PORT) : 4747;
 const app = await serve({
   data: TACKBOARD_DATA,
-  port: PORT ? Number(PORT) : 4747,
+  port,
   host: HOST || (PORT ? '0.0.0.0' : '127.0.0.1'),
   key: TACKBOARD_KEY,
+  wake: process.env.TACKBOARD_WAKE,
 }).catch((err) => {
-  console.error(err.code === 'EADDRINUSE' ? 'Tackboard is already running. Open http://localhost:4747' : err);
+  console.error(err.code === 'EADDRINUSE' ? `Port ${port} is in use. If Tackboard is already running, open http://localhost:${port}` : err);
   process.exit(1);
 });
 

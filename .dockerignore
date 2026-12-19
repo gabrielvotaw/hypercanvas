@@ -1,4 +1,5 @@
 data
+.tackboard
 node_modules
 .git
 test

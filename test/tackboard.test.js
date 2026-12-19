@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Boards, clean } from '../src/boards.js';
 import { sniff } from '../src/images.js';
-import { box, findSpot } from '../public/layout.js';
+import { box, findSpot, replySpot } from '../public/layout.js';
 import { arrowPath, strokePath } from '../public/geometry.js';
 import { GAP, HEAD, PAD, sectionFor, settle, shrunk, tidied } from '../public/sections.js';
 import { find } from '../public/search.js';
@@ -194,6 +194,51 @@ test('an agent cannot change what is locked in, or change things with a plain vi
   assert.equal(board.items.get('note-1').text, 'final');
 });
 
+test('section gives an agent a full handoff in reading order, including related comments', async (t) => {
+  const { board, agent, app, base } = await site(t);
+  const url = app.address + base;
+  const { asset } = await board.addAsset(PNG);
+  const words = 'Research\n\n' + 'A long note. '.repeat(50) + '\n  Keep this indent.';
+  const caption = 'Picture details. '.repeat(30) + '\nFinal caption.';
+  const comment = 'Review. '.repeat(50) + 'Ready?';
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', text: 'Launch', x: 0, y: 0, w: 900, h: 900 } },
+    { op: 'put', item: { id: 'pic-1', type: 'image', in: 'sec-1', asset, text: caption, mark: 'like', x: 400, y: 60 } },
+    note('note-1', words, { in: 'sec-1', mark: 'lock', by: 'Ana', x: 24, y: 60 }),
+    note('note-2', 'Old design', { in: 'sec-1', mark: 'no', re: 'pin-2', y: 600 }),
+    note('outside', 'Unrelated note'),
+    { op: 'put', item: { id: 'pin-1', type: 'pin', on: 'pic-1', text: comment, open: true, x: 410, y: 80 } },
+    { op: 'put', item: { id: 'pin-2', type: 'pin', on: 'sec-1', text: 'Earlier idea', x: 10, y: 10 } },
+    { op: 'put', item: { id: 'pin-3', type: 'pin', on: 'outside', text: 'Unrelated comment', x: 10, y: 10 } },
+    { op: 'put', item: { id: 'arrow-1', type: 'arrow', from: 'note-1', to: 'pic-1' } },
+  ]);
+  const out = await agent('/section/sec-1');
+  assert.ok(out.startsWith('sec-1  section\nLaunch'));
+  assert.ok(out.includes(`note-1  note  [Ana, locked in]\n${words}`));
+  assert.ok(out.includes(`pic-1  image  ${url}/assets/${asset}  [liked]\n${caption}`));
+  assert.ok(out.indexOf(words) < out.indexOf(caption));
+  assert.match(out, /\[crossed out\]  \(reply to pin-2\)\nOld design/);
+  assert.ok(out.includes(`pin on pic-1  [not resolved]  ${url}/agent/show/pin-1\n${comment}`));
+  assert.ok(out.includes(`pin on sec-1  [resolved]  ${url}/agent/show/pin-2\nEarlier idea`));
+  assert.match(out, /note-1 -> pic-1/);
+  assert.doesNotMatch(out, /Unrelated|pin-3|see show/);
+  assert.match(await agent('/ls'), /see show\/note-1/);
+  assert.match(await agent(''), /section\/ID/);
+  assert.equal(board.history().changes.length, 0);
+});
+
+test('section distinguishes empty, missing and non-section IDs', async (t) => {
+  const { board, agent, app, base } = await site(t);
+  await board.apply([note('note-1', 'Draft')]);
+  const id = (await agent('/add?section=1', 'Ideas')).split(' ')[0];
+  assert.match(await agent(`/section/${id}`), /\(empty\)/);
+  const read = (id) => fetch(`${app.address}${base}/agent/section/${id}`);
+  assert.equal((await read('missing')).status, 404);
+  const wrong = await read('note-1');
+  assert.equal(wrong.status, 400);
+  assert.match(await wrong.text(), /not a section/);
+});
+
 test('an agent can wait for the next mark', async (t) => {
   const { board, agent } = await site(t);
   await board.apply([note('note-1', 'hm')]);
@@ -209,6 +254,37 @@ test('a reply lands next to its note, without covering anything', () => {
   const anchor = at(400, 0), items = [at(0, 0), anchor, at(0, 300)];
   const spot = findSpot(items, box({ type: 'note', text: 'reply', w: 240 }), anchor);
   assert.deepEqual([spot.x, spot.y], [400, 124]);
+});
+
+test('replies try all four sides and stay adjacent even on a packed board', () => {
+  const size = { w: 240, h: 100 };
+  const at = (x, y) => ({ id: `note-${x}-${y}`, type: 'note', x, y, ...size });
+  const source = at(0, 0), items = [source];
+  const reply = () => replySpot(items, size, source, (i) => i);
+  for (const [x, y] of [[0, 140], [280, 0], [-280, 0], [0, -140]]) {
+    assert.deepEqual(reply(), { x, y });
+    items.push(at(x, y));
+  }
+  items.push(at(0, 9000));
+  const p = reply();
+  assert.equal(Math.abs(p.x), 280);
+  assert.equal(Math.abs(p.y), 40, 'offset the reply to leave more of the covered note visible');
+});
+
+test('a reply in a crowded section stays by its source even with a distant last row', async (t) => {
+  const { board, agent } = await site(t);
+  await board.apply([
+    { op: 'put', item: { id: 'sec-1', type: 'section', x: 0, y: 0, w: 600, h: 10000 } },
+    note('source', 'Question', { x: PAD, y: HEAD, in: 'sec-1' }),
+    note('right', 'Right', { x: PAD + 280, y: HEAD, in: 'sec-1' }),
+    note('below', 'Below', { x: PAD, y: HEAD + 124, in: 'sec-1' }),
+    note('last', 'Last', { x: PAD, y: 9700, in: 'sec-1' }),
+  ]);
+  const id = (await agent('/reply/source', 'Reply')).split(' ')[0];
+  const reply = board.items.get(id);
+  assert.equal(reply.in, 'sec-1');
+  assert.equal(reply.re, 'source');
+  assert.ok(reply.y <= HEAD + 124 && reply.x <= PAD + 280);
 });
 
 test('a reply next to something in a section goes in it, and the section grows to hold it', async (t) => {
@@ -232,6 +308,18 @@ test('arrows curve between boxes and go straight when asked', () => {
   assert.doesNotMatch(arrowPath(a, b, true).shaft, /C/);
   assert.equal(strokePath('0,0 10,0 20,10'), 'M0,0Q10,0 15,5L20,10');
   assert.equal(strokePath('rubbish'), '');
+});
+
+test('steep sideways arrows leave the top or bottom and enter the facing side', () => {
+  const a = { x: 61, y: 270, w: 326, h: 290 };
+  const b = { x: 463, y: 512, w: 326, h: 272 };
+  const down = arrowPath(a, b);
+  assert.match(down.shaft, /^M224,566C224,[\d.]+ [\d.]+,648 449,648$/);
+  assert.match(down.head, /^M457,648L/);
+  assert.match(arrowPath(b, a).shaft, /^M626,506C626,[\d.]+ [\d.]+,415 401,415$/);
+  assert.match(arrowPath(a, { ...b, y: 280 }).shaft, /^M393,415C/);
+  assert.match(arrowPath(a, { ...b, x: 900 }).shaft, /^M393,415C/);
+  assert.doesNotMatch(arrowPath(a, b, true).shaft, /C/);
 });
 
 test('a section belongs to what has its middle inside, preferring the one it is in', () => {

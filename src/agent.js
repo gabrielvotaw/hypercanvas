@@ -1,7 +1,7 @@
 // The plain text side of a board, for agents. Everything works with curl, so there is
 // nothing to install: give an agent the link and it can read, reply and add.
 import { label, newId, oneLine } from './boards.js';
-import { box, findSpot, nearest, nextIn, replySpot } from '../public/layout.js';
+import { addSpot, box, findSpot, nearest, nextIn, replySpot } from '../public/layout.js';
 import { SUPPORTED, isSound, sniff } from './images.js';
 import { HEAD, PAD, canHold, sectionFor, tidied } from '../public/sections.js';
 import { find as search } from '../public/search.js';
@@ -9,15 +9,19 @@ import { find as search } from '../public/search.js';
 const guide = (board, url) => `# ${board.name}: a shared board
 
 People and agents leave notes, images, sounds and feedback here. You work on it with curl
-(curl.exe in PowerShell). The link is private: anyone who has it can edit the board, so don't
+(curl.exe on Windows if curl is a PowerShell alias). The link is private: anyone who has it can edit the board, so don't
 put it in code, commits or anything public.
 
-BOARD="${url}/agent"
+Set BOARD in your shell before using the examples below.
+sh, bash or zsh: BOARD="${url}/agent"
+PowerShell:      $BOARD="${url}/agent"
 
 ## Read
 curl -s "$BOARD/ls"                 everything on the board
 curl -s "$BOARD/inbox"              what is new: questions, comment pins, likes and rejects
 curl -s "$BOARD/show/ID"            one item in full, and what it is connected to
+curl -s "$BOARD/section/ID"         one section in reading order, with full notes and captions,
+                                    decisions, media links and related comments. Get the ID from ls.
 curl -s "$BOARD/find?q=launch+plan" what has all of these words, in any order (or was written by
                                     someone with that name). Cheaper than ls on a big board.
 curl -s "$BOARD/settled"            threads people put away when they were done. Read it for what
@@ -68,7 +72,9 @@ curl -s -X POST "$BOARD/tidy/ID"    close the gaps in a section: what it holds g
   Don't bring back ideas that were crossed out.
 - When you offer options, add each one as its own image or note, so people can mark them one by one.
 - Keep notes short: one idea each.
-- To watch the board, run  curl -sN "$BOARD/inbox?wait=1&as=YOUR-NAME"  in the background. The
+- The toolbar bell pauses automatic wakes for this board. A watch waits until notifications resume
+  or someone sends the batch. You can still read the inbox manually.
+${board.wake ? '- Local wake events are enabled. If a listener resumed this chat, read inbox?as=YOUR-NAME once\n  per new event ID and skip the background watch.\n' : ''}- To watch the board, run  curl -sN "$BOARD/inbox?wait=1&as=YOUR-NAME"  in the background. The
   board shows people you are watching. It ends when something new comes in: a question, a comment,
   a like, a reject or a lock. It shows the whole inbox, old things too. Answer, then start it
   again, until the person says to stop. What you leave alone won't end it again, but it stays in
@@ -88,7 +94,7 @@ export async function agent(board, url, { method, parts, query, body }) {
   const writing = method === 'POST' || dry; // a dry run changes nothing
   const signature = oneLine(query.get('as'), 60) || 'Agent';
   board.agentSeen(signature); // so people can see it is here
-  const run = { '': () => guide(board, url), ls, show, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle, unsettle }[command];
+  const run = { '': () => guide(board, url), ls, show, section, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle, unsettle }[command];
   if (!run) throw new NotFound(`there is no "${command}". See ${url}/agent`);
   if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy', 'settle', 'unsettle'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
   return run();
@@ -135,6 +141,28 @@ export async function agent(board, url, { method, parts, query, body }) {
     return `${JSON.stringify(full, null, 2)}\n${section ? `\nIn section: ${line(url, section, board)}\n` : ''}${held.length ? `\nHolds:\n${held.map((i) => `  ${line(url, i, board)}`).join('\n')}\n` : ''}${links.length ? `\nConnected:\n${links.map(([d, i]) => `  ${d} ${line(url, i, board)}`).join('\n')}\n` : ''}`;
   }
 
+  function section() {
+    const frame = need(a);
+    if (frame.type !== 'section') throw new Error(`${a} is not a section. See ${url}/agent/ls`);
+    const items = board.all(), held = inReadingOrder(items.filter((i) => i.in === a));
+    const ids = new Set([a, ...held.map((i) => i.id)]);
+    // Pins belong to what they are on. A reply can also refer to a pin from outside the section.
+    const answered = new Set(held.map((i) => i.re).filter(Boolean));
+    const pins = items.filter((i) => i.type === 'pin' && (ids.has(i.on) || answered.has(i.id)));
+    const full = (i) => {
+      const header = itemHeader(url, i, board);
+      const relation = i.re ? `  (reply to ${i.re})` : '';
+      const link = i.type === 'pin' ? `  ${url}/agent/show/${i.id}` : '';
+      return `${header}${relation}${link}${i.text ? '\n' + i.text : ''}`;
+    };
+    const out = [full(frame), ...held.map(full)];
+    if (!held.length) out.push('(empty)');
+    if (pins.length) out.push('Comment pins:', ...inReadingOrder(pins).map(full));
+    const arrows = items.filter((i) => i.type === 'arrow' && (ids.has(i.from) || ids.has(i.to)));
+    if (arrows.length) out.push(`Arrows: ${arrows.map((i) => `${i.from} -> ${i.to}`).join(', ')}`);
+    return out.join('\n\n') + '\n';
+  }
+
   function find() {
     const q = oneLine(query.get('q'), 200);
     if (!q) throw new Error('find needs some words, like find?q=launch+plan');
@@ -152,7 +180,10 @@ export async function agent(board, url, { method, parts, query, body }) {
     return {
       wait: (stop) => {
         board.agentSeen(signature, 1);
-        return waitForMarks(board, stop).then(() => { board.agentSeen(signature, -1); return now(); });
+        return board.notifications.wait(stop).then(() => {
+          board.agentSeen(signature, -1);
+          return stop.aborted ? '' : now();
+        });
       },
     };
   }
@@ -197,7 +228,7 @@ export async function agent(board, url, { method, parts, query, body }) {
     const at = query.get('at') && point(query.get('at'));
     const item = await build();
     if (section && item.type === 'section') throw new Error('a section cannot go inside another one');
-    const spot = at || (section ? nextIn(board.all(), section, box(item)) : replySpot(board.all(), box(item), anchor));
+    const spot = at || (section ? nextIn(board.all(), section, box(item)) : addSpot(board.all(), box(item), anchor));
     await place({ ...item, ...spot, ...(section && { in: section.id }) }, from ? [arrow(from.id, item.id)] : [], `added ${label(item)}${section ? ` to ${label(section)}` : ''}`);
     return `${item.id} added${section ? ` to ${section.id}` : ''}.\n`;
   }
@@ -369,27 +400,13 @@ export async function agent(board, url, { method, parts, query, body }) {
   }
 }
 
-/** Resolves when there is something new and nobody has changed the board for a few seconds. */
-function waitForMarks(board, stop, settle = board.quietFor ?? 4000) {
-  // Only what came in after the inbox was last read counts, so whatever an agent chose to
-  // leave alone does not end every watch at once. Something that arrives between a read and
-  // the next watch still does. After a restart nothing is known, so everything waiting is new.
-  const since = board.inboxShownAt;
-  const isNew = (i) => (i.open || i.fresh) && (board.flagged.get(i.id) ?? i.updatedAt ?? 0) >= since;
-  return new Promise((resolve) => {
-    let timer;
-    const check = () => {
-      clearTimeout(timer);
-      if (board.all().some(isNew)) timer = setTimeout(finish, settle);
-    };
-    const finish = () => { clearTimeout(timer); board.watchers.delete(check); resolve(); };
-    board.watchers.add(check);
-    stop.addEventListener('abort', finish);
-    check();
-  });
-}
-
 function printInbox(board, url) {
+  const notifications = board.notifications;
+  if (notifications.pending) {
+    notifications.clear();
+    notifications.publish();
+    board.save().catch(console.error);
+  }
   board.inboxShownAt = Date.now();
   const items = inReadingOrder(board.all()), out = [];
   for (const [mark, title] of [['like', 'Liked'], ['no', 'Crossed out'], ['lock', 'Locked in (final)']]) {
@@ -418,12 +435,17 @@ function point(text) {
 
 const MARK = { like: 'liked', no: 'crossed out', lock: 'locked in' };
 function line(url, item, board) {
-  const text = oneLine(item.text), short = text.length > 240 ? `${text.slice(0, 240)}… (see show/${item.id})` : text;
+  const text = oneLine(item.text);
+  return itemHeader(url, item, board, text.length > 240 ? `${text.slice(0, 240)}… (see show/${item.id})` : text);
+}
+
+function itemHeader(url, item, board, preview) {
   const extra = item.asset ? `${url}/assets/${item.asset} ` : item.type === 'link' ? `${item.url} ` : '';
   const type = item.type === 'pin' && item.on ? `pin on ${item.on}` : item.type;
   const busy = board?.busyWith(item.id);
   const state = [busy && `${busy.name || 'someone'} is ${busy.doing} it now`, item.by, MARK[item.mark], item.type === 'pin' ? (item.open ? 'not resolved' : 'resolved') : item.open && 'waiting for an agent', item.fresh && 'new'].filter(Boolean).join(', ');
-  return `${item.id}  ${type}  ${extra}${short}${state ? `  [${state}]` : ''}`;
+  const header = `${item.id}  ${type}  ${extra}`;
+  return (preview === undefined ? header.trimEnd() : header + preview) + (state ? `  [${state}]` : '');
 }
 
 // Top to bottom in bands, left to right within a band.

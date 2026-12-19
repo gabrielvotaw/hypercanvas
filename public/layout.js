@@ -70,12 +70,47 @@ export function findSpot(items, size, anchor, measure = box, within) {
   return within ? null : findSpot(items, size, undefined, measure);
 }
 
-/**
- * Where something that answers `anchor` goes: next to it. When `anchor` is in a section, in that
- * section: a free spot near it inside, or else the section's next free spot, and the section grows
- * to hold it and pushes aside what it grows into. Never across the section's edge.
- */
+/** Keep replies one gap from the source, even when the whole neighbourhood is full. */
 export function replySpot(items, size, anchor, measure = box) {
+  const a = measure(anchor), { w, h } = size;
+  const home = anchor.in && items.find((i) => i.id === anchor.in && i.type === 'section');
+  const s = home && measure(home);
+  const others = placed(items).filter((i) => i !== anchor && i !== home && i.type !== 'draw').map(measure);
+  let best, least = Infinity, needsGrowth = false;
+  // A small sideways shift can fit a gap or leave a covered note's edge visible.
+  for (const shift of [0, 1, -1]) {
+    const x = a.x + shift * Math.min(60, a.w / 2, w / 2);
+    const y = a.y + shift * Math.min(40, a.h / 2, h / 2);
+    for (const p of [
+      { x, y: a.y + a.h + GAP },
+      { x: a.x + a.w + GAP, y },
+      { x: a.x - w - GAP, y },
+      { x, y: a.y - h - GAP },
+    ]) {
+      // A draft can grow its section to the right or down. Keep clear of its title.
+      if (s && (p.x < s.x + PAD || p.y < s.y + HEAD)) continue;
+      const grows = s && (p.x + w + PAD > s.x + s.w || p.y + h + PAD > s.y + s.h);
+      let covered = 0;
+      for (const b of others) {
+        const dx = Math.min(p.x + w, b.x + b.w) - Math.max(p.x, b.x);
+        const dy = Math.min(p.y + h, b.y + b.h) - Math.max(p.y, b.y);
+        if (dx > 0 && dy > 0) covered += dx * dy;
+      }
+      // Prefer a clear spot inside the current frame, then a clear spot that grows it.
+      if (covered < least || (covered === least && needsGrowth && !grows)) {
+        best = p;
+        least = covered;
+        needsGrowth = grows;
+      }
+      if (!least && !needsGrowth) return home ? { ...best, in: home.id } : best;
+    }
+  }
+  best ??= { x: a.x, y: a.y + a.h + GAP };
+  return home ? { ...best, in: home.id } : best;
+}
+
+/** Ordinary additions can use a more distant free spot when the section is crowded. */
+export function addSpot(items, size, anchor, measure = box) {
   const home = anchor?.in && items.find((i) => i.id === anchor.in && i.type === 'section');
   if (!home) return findSpot(items, size, anchor, measure);
   const s = measure(home);

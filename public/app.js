@@ -94,7 +94,7 @@ function step(from, to) {
 async function api(path, body, type = 'application/json') {
   const res = await fetch(`${base}/${path}`, { method: 'POST', headers: { 'content-type': type }, body });
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error), { refused: true });
+  if (!res.ok) throw Object.assign(new Error(data.error), { refused: true, status: res.status });
   return data;
 }
 async function flush() {
@@ -337,7 +337,7 @@ function paint(el, item) {
   folded.textContent = `${done} ✓`;
   if (item.type === 'link') el.querySelector('.url').textContent = item.url.replace(/^https?:\/\/(www\.)?/, '');
   if (item.type === 'note') {
-    el.querySelector('.foot').hidden = !item.by && !item.open;
+    el.querySelector('.foot').hidden = editing !== item.id && !item.by && !item.open;
     el.querySelector('.by').textContent = item.by ?? '';
     el.querySelector('.waiting').hidden = !item.open;
   }
@@ -915,11 +915,11 @@ function reply(id) {
   const measure = (i) => (i.type === 'pin' ? { x: i.x, y: i.y, w: 32, h: 40 } : boxOf(i));
   // The arrow comes from what it answers; for a comment, from what the comment is on.
   write({ type: 'note', text: '', ...replySpot(all, size, near, measure), w: size.w, re: id }, near.type === 'pin' ? undefined : near.id);
-  // Keep it in view: the reply goes where the eye already is.
+  // Pan just enough to show the draft, keeping the original in sight when possible.
   const b = rect(draft), x = view.x + b.x * view.k, y = view.y + b.y * view.k;
-  if (x < 20 || y < 70 || x + b.w * view.k > innerWidth - 20 || y + b.h * view.k > innerHeight - 90) {
-    setView(innerWidth / 2 - (b.x + b.w / 2) * view.k, innerHeight / 2 - (b.y + b.h / 2) * view.k, view.k);
-  }
+  const dx = Math.max(20, Math.min(x, innerWidth - 20 - b.w * view.k)) - x;
+  const dy = Math.max(70, Math.min(y, innerHeight - 90 - b.h * view.k)) - y;
+  if (dx || dy) setView(view.x + dx, view.y + dy, view.k);
 }
 const canReply = (i) => !!i && !isLine(i) && i.type !== 'section' && i.type !== 'draw';
 function edit(id) {
@@ -927,6 +927,7 @@ function edit(id) {
   editing = id;
   selected.clear(); selected.add(id);
   const words = els.get(id).querySelector('.words');
+  if (items.get(id).type === 'note') els.get(id).querySelector('.foot').append(mic);
   words.textContent = startedFrom = items.get(id).text ?? '';
   try { words.contentEditable = 'plaintext-only'; } catch { words.contentEditable = 'true'; }
   render();
@@ -937,8 +938,10 @@ function edit(id) {
 }
 function stopEditing() {
   if (!editing) return;
+  endDictation();
   const id = editing, item = items.get(id), words = els.get(id)?.querySelector('.words');
   editing = null;
+  mic.remove();
   announce();
   if (!words || !item) return;
   words.contentEditable = 'false';
@@ -974,8 +977,124 @@ function stopEditing() {
 // such as a note or a button off screen, which would shift everything under the pointer: undo that.
 board.addEventListener('scroll', () => { board.scrollTop = 0; board.scrollLeft = 0; });
 world.addEventListener('input', () => { measure(); for (const i of items.values()) if (isLine(i)) paintLine(els.get(i.id), i); });
-world.addEventListener('focusout', (e) => { if (editing && e.target.closest('[data-id]')?.dataset.id === editing && document.hasFocus()) stopEditing(); });
+world.addEventListener('focusout', (e) => {
+  if (!editing || !document.hasFocus() || e.target.closest('[data-id]')?.dataset.id !== editing) return;
+  if (e.relatedTarget !== mic && e.relatedTarget !== els.get(editing)?.querySelector('.words')) stopEditing();
+});
 addEventListener('pagehide', stopEditing);
+
+// ---------------------------------------------------------------- dictation
+
+const mic = tag('button', 'dictate');
+mic.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3M9 22h6"/></svg>';
+const micLabel = tag('span', '', mic), preview = tag('span', 'transcript', mic);
+micLabel.textContent = 'Dictate';
+micLabel.setAttribute('aria-live', 'polite');
+const micHint = 'Dictate into this note. Your browser may send audio to a speech service.';
+mic.title = micHint;
+mic.setAttribute('aria-label', 'Dictate');
+let speech = null;
+mic.onpointerdown = (e) => e.preventDefault(); // keep the caret in the note
+
+function endDictation() {
+  if (!speech) return;
+  const session = speech;
+  speech = null; // ignore late results, even if the same note is reopened
+  session.abort();
+  mic.classList.remove('listening');
+  micLabel.textContent = 'Dictate';
+  preview.textContent = '';
+  mic.title = micHint;
+  mic.setAttribute('aria-label', 'Dictate');
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) endDictation(); });
+
+function insertSpeech(words, text) {
+  text = text.trim();
+  if (!text) return;
+  const selection = getSelection();
+  if (!selection.rangeCount || !words.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+    selection.selectAllChildren(words);
+    selection.collapseToEnd();
+  }
+  const range = selection.getRangeAt(0);
+  const before = document.createRange(), after = document.createRange();
+  before.selectNodeContents(words);
+  before.setEnd(range.startContainer, range.startOffset);
+  after.selectNodeContents(words);
+  after.setStart(range.endContainer, range.endOffset);
+  if (/\S$/.test(before.toString()) && !/^[.,!?;:]/.test(text)) text = ' ' + text;
+  if (/^[\p{L}\p{N}]/u.test(after.toString())) text += ' ';
+  // Use the editor's undo history where supported. Never interpret speech as markup.
+  if (document.activeElement === words && document.execCommand?.('insertText', false, text)) return;
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  selection.collapse(node, text.length);
+  words.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function dictationHint({ platform, userAgent, maxTouchPoints }) {
+  // iPadOS can report MacIntel in desktop browsing mode.
+  if (/iPhone|iPad|iPod|Android/.test(userAgent) || (/^Mac/.test(platform) && maxTouchPoints > 1)) {
+    return ' Try the microphone on your on-screen keyboard.';
+  }
+  if (/^Mac/.test(platform)) return ' Try your Mac’s Dictation shortcut or Edit → Start Dictation.';
+  if (/^Win/.test(platform)) return ' Try Windows voice typing with Win + H.';
+  return ' Try your device’s voice typing feature, if available.';
+}
+
+mic.onclick = () => {
+  const words = els.get(editing)?.querySelector('.words');
+  if (!words) return;
+  words.focus({ preventScroll: true });
+  if (speech) {
+    micLabel.textContent = 'Finishing…';
+    speech.stop(); // allow the browser to return the last phrase
+    return;
+  }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const fallback = dictationHint(navigator);
+  if (!window.isSecureContext) return toast('Dictation requires HTTPS or localhost.' + fallback);
+  if (!Recognition) return toast('This browser has no built-in dictation.' + fallback);
+  try {
+    const session = speech = new Recognition();
+    session.lang = navigator.language;
+    session.continuous = true;
+    session.interimResults = true;
+    let committed = 0;
+    session.onstart = () => {
+      if (session !== speech) return;
+      micLabel.textContent = 'Listening · Stop';
+    };
+    session.onresult = ({ results }) => {
+      if (session !== speech) return;
+      while (committed < results.length && results[committed].isFinal) {
+        insertSpeech(words, results[committed++][0].transcript);
+      }
+      preview.textContent = Array.from(results).slice(committed).map((r) => r[0].transcript).join(' ');
+    };
+    session.onerror = ({ error }) => {
+      if (session !== speech) return;
+      endDictation();
+      const reason = {
+        'not-allowed': 'Allow microphone access for this site to dictate.',
+        'audio-capture': 'Browser dictation couldn’t capture audio.' + fallback,
+        'no-speech': 'No speech detected. Try dictating again.',
+      }[error];
+      toast(reason || 'Speech recognition is unavailable.' + fallback);
+    };
+    session.onend = () => { if (speech === session) endDictation(); };
+    mic.classList.add('listening');
+    micLabel.textContent = 'Starting…';
+    mic.title = 'Stop dictation';
+    mic.setAttribute('aria-label', mic.title);
+    session.start();
+  } catch {
+    endDictation();
+    toast('Could not start dictation.' + fallback);
+  }
+};
 
 /** What a deleted section held stays on the board. */
 function remove(ids) {
@@ -1066,6 +1185,7 @@ addEventListener('drop', (e) => {
 // ---------------------------------------------------------------- keyboard
 
 addEventListener('keydown', (e) => {
+  if ($('#notifications').matches(':popover-open')) return;
   const cmd = mac ? e.metaKey : e.ctrlKey, key = e.key.toLowerCase();
   if (cmd && key === 'f' && !e.shiftKey && !e.altKey) { e.preventDefault(); stopEditing(); return openSearch(); }
   if (editing) { if (e.key === 'Escape' || (cmd && e.key === 'Enter')) { e.preventDefault(); stopEditing(); board.focus(); } return; }
@@ -1212,6 +1332,49 @@ setInterval(showAgents, 15_000); // "working" runs out, "was here" moves on
 agentLink.onclick = () => copy(
   `Use our shared board. Read ${link}/agent with curl and follow what it says, then respond to what's in the inbox.`,
   'Copied. Paste it into your coding agent.');
+
+// Pausing belongs to the board. Every open page sees the same deadline and batch.
+const notifyButton = $('#notify-open'), notifyMenu = $('#notifications');
+function showNotifications({ until, pending, ready }) {
+  const paused = !!until;
+  const title = paused ? 'Agent notifications paused' : 'Pause agent notifications';
+  const time = until > 0 ? new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const when = time ? `Until ${time}.` : 'Until you resume.';
+  notifyButton.classList.toggle('paused', paused);
+  notifyButton.querySelector('span').hidden = !paused;
+  notifyButton.title = paused ? `${title}. ${when}` : title;
+  notifyButton.setAttribute('aria-label', notifyButton.title);
+  $('#notify-title').textContent = title;
+  $('#pause-choices').hidden = paused;
+  $('#resume-choices').hidden = !paused;
+  notifyMenu.querySelector('[data-action=send]').disabled = !pending || !ready;
+  const batch = !pending ? 'No new feedback waiting.' : ready ? 'Send the current batch and stay paused, or resume to send it automatically.'
+    : 'Feedback is waiting. An inbox watch or a local listener is needed to send it.';
+  notifyMenu.querySelector('p').textContent = paused ? `${when} ${batch}`
+    : 'Pause automatic alerts for this board. Feedback still collects and agents can read the inbox.';
+}
+notifyMenu.onclick = async (event) => {
+  const action = event.target.dataset.action;
+  if (!action || notifyMenu.inert) return;
+  notifyMenu.inert = true;
+  try {
+    if (action === 'send' || action === 'resume') {
+      for (let n = 0; queue.length && n < 100; n++) await new Promise((r) => setTimeout(r, 50));
+      if (queue.length) return toast('Waiting for your changes to save. Try again in a moment.');
+    }
+    const state = await api('notifications', JSON.stringify({ action }));
+    showNotifications(state);
+    notifyMenu.hidePopover();
+    if (state.failed) toast('The listener did not confirm delivery. Feedback is still in the inbox.');
+    else if (action === 'send') toast(state.sent ? 'Feedback sent. Notifications remain paused.' : 'No feedback sent.');
+    else toast(state.until ? 'Agent notifications paused.' : 'Agent notifications resumed.');
+  } catch (err) {
+    if (err.status === 404 && err.message === 'not found') {
+      notifyMenu.querySelector('p').textContent = 'Restart the Tackboard server or its connector, then reload this page to use notification controls.';
+    } else toast(`Could not update agent notifications. ${err.message}`);
+  }
+  finally { notifyMenu.inert = false; }
+};
 
 // A name is optional, and stays in this browser.
 const myName = $('#my-name'), myNameInput = $('#my-name-input');
@@ -1480,6 +1643,7 @@ events.onerror = () => setConnected(false);
 events.addEventListener('items', (e) => receive(JSON.parse(e.data)));
 events.addEventListener('name', (e) => showName(JSON.parse(e.data)));
 events.addEventListener('history', () => loadHistory());
+events.addEventListener('notifications', (e) => showNotifications(JSON.parse(e.data)));
 events.addEventListener('agents', (e) => {
   agentsHere = JSON.parse(e.data).map(({ name, ago: was, watching }) => ({ name, at: Date.now() - was, watching }));
   showAgents();

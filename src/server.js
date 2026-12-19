@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ASSET_NAME, MAX_ASSET_BYTES, MIME } from './images.js';
 import { Boards } from './boards.js';
 import { agent } from './agent.js';
+import { configureWake } from './wake.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const FILES = {
@@ -26,10 +27,11 @@ const PRIVATE = { 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, no
  * Start the site. Boards are kept in `data`. New boards can only be made by someone
  * with the start key, so strangers who find the site can't fill the disk.
  */
-export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {}) {
+export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake } = {}) {
   await fs.mkdir(data, { recursive: true });
   const startKey = key || await savedKey(path.join(data, 'start-key'));
   const boards = new Boards(data);
+  const stopWake = await configureWake(boards, wake);
   const streams = new Set();
 
   const server = http.createServer((req, res) => {
@@ -70,6 +72,11 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
     switch (`${req.method} ${action}`) {
       case 'GET board': return json(res, { name: board.name, items: board.all() });
       case 'GET events': return events(res, board, url.searchParams.get('page'));
+      case 'GET notifications': return json(res, board.notifications.status());
+      case 'POST notifications': {
+        const { action } = JSON.parse(await body(req, 1000));
+        return json(res, await board.notifications.control(action));
+      }
       case 'POST busy': {
         const { page, ...busy } = JSON.parse(await body(req, 100_000));
         board.busy(page, busy);
@@ -78,7 +85,7 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
       case 'POST ops': {
         const { ops } = JSON.parse(await body(req, 20 * 1024 * 1024));
         if (!Array.isArray(ops)) throw new Error('ops must be a list');
-        return json(res, { saved: await board.apply(ops) });
+        return json(res, { saved: await board.apply(ops, { feedback: true }) });
       }
       case 'GET history': return json(res, board.history());
       case 'POST undo': case 'POST redo': {
@@ -111,6 +118,7 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
     board.watchers.add(tell);
     tell('busy', board.whoIsBusy());
     tell('agents', board.agentsNow());
+    tell('notifications', board.notifications.status());
     gone.addEventListener('abort', () => {
       board.watchers.delete(tell);
       // A page that is gone is not busy any more.
@@ -134,6 +142,8 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key } = {})
   return {
     boards, address, startLink: `${address}/start/${startKey}`,
     async close() {
+      await boards.stopNotifications();
+      stopWake();
       for (const res of streams) res.end();
       server.close();
       server.closeIdleConnections();
