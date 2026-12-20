@@ -164,8 +164,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #title button, #title input { font: inherit; font-weight: 650; color: inherit; padding: 7px 10px 7px 12px; border-radius: 7px; min-width: 0; max-width: 100%; }
 #title button { overflow: hidden; text-overflow: ellipsis; cursor: text; outline-offset: -3px; } #title button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #title input { border: 0; background: none; outline: 2px solid var(--select); outline-offset: -2px; field-sizing: content; }
-#title svg { flex: none; width: 21px; height: 21px; margin-left: 9px; } #title rect { fill: var(--accent); } #title path { fill: var(--on-accent); }
-#title > svg + button, #title > input { padding-left: 8px; }
+#title a { display: grid; place-items: center; flex: none; width: 38px; align-self: stretch; border-radius: 7px; outline-offset: -3px; }
+#title a:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+#title svg { width: 21px; height: 21px; } #title rect { fill: var(--accent); } #title path { fill: var(--on-accent); }
+#title > a + button, #title > input { padding-left: 4px; }
 #title span { color: var(--soft); padding: 7px 12px 7px 0; }
 #title #open-marks { flex: none; font-weight: 600; color: var(--marker); padding: 7px 12px; border-left: 1px solid var(--edge); border-radius: 0 7px 7px 0; cursor: pointer; }
 #status { right: 12px; top: 12px; display: flex; min-height: 37px; overflow: hidden; }
