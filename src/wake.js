@@ -7,17 +7,17 @@ export async function configureWake(boards, setting) {
   let routes;
   try { routes = JSON.parse(setting); } catch { /* report without echoing the input */ }
   if (!routes || typeof routes !== 'object' || Array.isArray(routes)) {
-    throw new Error('TACKBOARD_WAKE must be a JSON object mapping board IDs to local listener URLs');
+    throw new Error('HYPERCANVAS_WAKE must be a JSON object mapping board IDs to local listener URLs');
   }
   const active = [];
   for (const [id, address] of Object.entries(routes)) {
     let url;
     try { url = new URL(address); } catch { /* invalid address */ }
     if (url?.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password || url.search || url.hash) {
-      throw new Error('TACKBOARD_WAKE requires http://127.0.0.1:PORT/path without credentials, query or fragment');
+      throw new Error('HYPERCANVAS_WAKE requires http://127.0.0.1:PORT/path without credentials, query or fragment');
     }
     const board = await boards.open(id);
-    if (!board) throw new Error('TACKBOARD_WAKE refers to an unknown board');
+    if (!board) throw new Error('HYPERCANVAS_WAKE refers to an unknown board');
     // Keep the connector's wake.update/clear interface on the same queue as the toolbar.
     const queue = board.notifications ?? new Notifications(board, {});
     if (!queue.until) queue.clear(); // only a paused batch awaits release after startup
@@ -177,6 +177,6 @@ async function notify(url) {
     request.on('error', () => resolve(false));
     request.end(JSON.stringify({ id: randomUUID() }));
   });
-  if (!ok) console.warn('Tackboard could not deliver a local wake event. Check the listener and read the inbox.');
+  if (!ok) console.warn('hypercanvas could not deliver a local wake event. Check the listener and read the inbox.');
   return ok;
 }

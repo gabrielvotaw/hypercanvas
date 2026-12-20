@@ -1,4 +1,6 @@
 node_modules/
 data/
+.hypercanvas/
+.hypercanvas-tmp-*/
 .tackboard/
 .tackboard-tmp-*/

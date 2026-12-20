@@ -1,5 +1,8 @@
 data
+.hypercanvas
+.hypercanvas-tmp-*
 .tackboard
+.tackboard-tmp-*
 node_modules
 .git
 test

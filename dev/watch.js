@@ -27,7 +27,7 @@ export function watchServer(watch, load, delay = 400, logger = console) {
     app = null;
     if (stopping) return;
     app = await start(sessions);
-    logger.log(`Tackboard is running at ${app.address} (PID ${process.pid}).`);
+    logger.log(`hypercanvas is running at ${app.address} (PID ${process.pid}).`);
     if (!started) logger.log(`Make new boards from this private link: ${app.startLink}`);
     started = true;
   }

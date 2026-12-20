@@ -34,12 +34,12 @@ export function connection(button, base, recall, showAgents, copy) {
     $('.paired p').textContent = access(pairing.cwd, pairing.edit);
     $('.retry').hidden = !['error', 'waiting'].includes(state);
     $('.share-chat').hidden = !status.desktop || status.shared || !pairing.thread || !['connected', 'waiting'].includes(state);
-    notice(message || (status.shared ? 'Keep Tackboard running and use the shared window for this conversation. Quit that window to return to automatic handoff.'
+    notice(message || (status.shared ? 'Keep hypercanvas running and use the shared window for this conversation. Quit that window to return to automatic handoff.'
       : state === 'connected' && !pairing.thread && status.desktop ? 'After the first board reply, you can open this chat in a shared Codex window.' : ''));
   }
   async function request(action, params) {
     const key = recall('start-key');
-    if (!key) throw Error('Open your private Tackboard start link in this browser, then return to the board.');
+    if (!key) throw Error('Open your private hypercanvas start link in this browser, then return to the board.');
     const response = await fetch(base + '/codex', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, key, ...params }) });
     const data = await response.json();

@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 
 const tool = {
   name: 'board',
-  description: 'Read and update the connected Tackboard. Use inbox once for new feedback. Use reply/ID with body text to answer a question. Use guide for all commands.',
+  description: 'Read and update the connected hypercanvas board. Use inbox once for new feedback. Use reply/ID with body text to answer a question. Use guide for all commands.',
   inputSchema: { type: 'object', properties: {
     command: { type: 'string', description: 'Relative command such as inbox, show/ID, reply/ID, add?color=green or guide' },
     body: { type: 'string', description: 'Text of a note, reply or edit' },
@@ -15,7 +15,7 @@ async function call({ name, arguments: input }) {
   if (name !== tool.name || typeof input?.command !== 'string') throw Error('Unknown tool');
   const [route, query] = input.command.split('?');
   if (!/^(guide|ls|show|section|find|inbox|settled|add|reply|edit|done|connect|rm|tidy|settle|unsettle)(\/[\w-]+){0,2}$/.test(route)) throw Error('Use a relative board command');
-  const url = new URL(process.env.TACKBOARD_AGENT + (route === 'guide' ? '' : '/' + route));
+  const url = new URL((process.env.HYPERCANVAS_AGENT ?? process.env.TACKBOARD_AGENT) + (route === 'guide' ? '' : '/' + route));
   url.search = query || '';
   url.searchParams.delete('wait');
   url.searchParams.set('as', 'Codex');
@@ -30,7 +30,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (id == null) continue;
   const reply = { jsonrpc: '2.0', id };
   try {
-    if (method === 'initialize') reply.result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'tackboard', version: '1.0.0' } };
+    if (method === 'initialize') reply.result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'hypercanvas', version: '1.0.0' } };
     else if (method === 'tools/list') reply.result = { tools: [tool] };
     else if (method === 'tools/call') reply.result = await call(params);
     else if (method === 'ping') reply.result = {};

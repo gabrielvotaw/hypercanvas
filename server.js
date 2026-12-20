@@ -2,30 +2,33 @@ import { spawn } from 'node:child_process';
 import { serve } from './src/server.js';
 
 // Hosts set PORT. Without it this is someone's own computer, so stay private to it.
-const { PORT, HOST, TACKBOARD_DATA = 'data', TACKBOARD_KEY } = process.env;
+const { PORT, HOST } = process.env;
+// Existing installations may still use the original environment variables.
+const setting = name => process.env['HYPERCANVAS_' + name] ?? process.env['TACKBOARD_' + name];
+const wake = setting('WAKE');
 const port = PORT ? Number(PORT) : 4747;
 
 export function start(sessions) {
   return serve({
     sessions,
-    data: TACKBOARD_DATA,
+    data: setting('DATA') ?? process.env.HYPERCANVAS_DEFAULT_DATA ?? 'data',
     port,
     host: HOST || (PORT ? '0.0.0.0' : '127.0.0.1'),
-    key: TACKBOARD_KEY,
-    wake: process.env.TACKBOARD_WAKE,
-    localCodex: !process.env.TACKBOARD_WAKE && process.env.TACKBOARD_CODEX !== 'off',
+    key: setting('KEY'),
+    wake,
+    localCodex: !wake && setting('CODEX') !== 'off',
   });
 }
 
-if (!new URL(import.meta.url).searchParams.has('tackboardDev')) await run();
+if (!new URL(import.meta.url).search) await run();
 
 async function run() {
   const app = await start().catch((err) => {
-    console.error(err.code === 'EADDRINUSE' ? `Tackboard did not start. Port ${port} is already in use. To restart Tackboard, stop the existing server first, then run npm start again.` : err);
+    console.error(err.code === 'EADDRINUSE' ? `hypercanvas did not start. Port ${port} is already in use. To restart hypercanvas, stop the existing server first, then run npm start again.` : err);
     process.exit(1);
   });
 
-  console.log(`Tackboard is running at ${app.address} (PID ${process.pid}). Press Ctrl+C here to stop it.`);
+  console.log(`hypercanvas is running at ${app.address} (PID ${process.pid}). Press Ctrl+C here to stop it.`);
   console.log(`Make new boards from this private link: ${app.startLink}`);
   if (process.argv.includes('--open')) {
     const [cmd, args] = process.platform === 'darwin' ? ['open', []] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '']] : ['xdg-open', []];

@@ -19,7 +19,7 @@ const WAV = (() => {
   b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
   return b;
 })();
-const folder = () => fs.mkdtemp(path.join(os.tmpdir(), 'tackboard-'));
+const folder = () => fs.mkdtemp(path.join(os.tmpdir(), 'hypercanvas-'));
 const note = (id, text, more = {}) => ({ op: 'put', item: { id, type: 'note', text, x: 0, y: 0, w: 240, ...more } });
 
 async function site(t, options = {}) {

@@ -47,7 +47,7 @@ test('development reload batches edits, waits for turns and survives syntax erro
 });
 
 test('idle Desktop stays connected across server reload with pending feedback', async t => {
-  const data = await mkdtemp(join(tmpdir(), 'tackboard-reload-'));
+  const data = await mkdtemp(join(tmpdir(), 'hypercanvas-reload-'));
   const sessions = new Map();
   const options = { data, port: 0, sessions, localCodex: true };
   let app = await serve(options);

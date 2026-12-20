@@ -1,4 +1,4 @@
-# Tackboard
+# hypercanvas
 
 A simple infinite canvas for notes, images, sounds and feedback. Each board is a private link. Open it and
 you're in: no accounts, no installs. Everyone on a board sees changes as they happen, and coding
@@ -18,7 +18,7 @@ It prints a **start link**. Open it once in a browser to make boards there. By d
 own computer can open the boards.
 
 For development, run `npm run dev` with Node 20.6 or newer. Save server code to
-reload automatically, or type `rs` and press Enter in the terminal. Tackboard waits
+reload automatically, or type `rs` and press Enter in the terminal. hypercanvas waits
 for active Codex turns to finish, then reloads with the shared Codex window still
 open. Boards reconnect automatically. Refresh the browser for interface changes.
 Editing board data never triggers a reload.
@@ -28,7 +28,7 @@ Reconnect to pick up changes to those. Ctrl+C stops the entire development
 server, including the shared connection. Restart it for changes to the watcher
 itself or to environment settings.
 
-To start Tackboard and open that link automatically, use the launcher for your system.
+To start hypercanvas and open that link automatically, use the launcher for your system.
 
 | System | How to start |
 |---|---|
@@ -37,7 +37,7 @@ To start Tackboard and open that link automatically, use the launcher for your s
 | Linux | Run `sh start.command` from the project folder |
 
 If a download lost the executable permission on macOS, run `sh start.command` in Terminal
-from the project folder. Keep the terminal open while using Tackboard. Press Ctrl+C to stop it.
+from the project folder. Keep the terminal open while using hypercanvas. Press Ctrl+C to stop it.
 
 ## Host it
 
@@ -47,10 +47,10 @@ Serverless hosts like Vercel or Netlify won't work, because boards are files on 
 | Setting | What it does |
 |---|---|
 | `PORT` | Port to listen on. Most hosts set it. Setting it also opens the site to visitors |
-| `TACKBOARD_DATA` | Folder for the boards. Point it at the host's permanent disk. Default: `data` |
-| `TACKBOARD_KEY` | Your own secret for the start link, `/start/<key>`. Without it, one is made and printed |
-| `TACKBOARD_WAKE` | Optional [local listener](#waking-an-idle-agent) for feedback, configured per board |
-| `TACKBOARD_CODEX` | Set to `off` to disable the local Codex picker. Use this behind a reverse proxy. |
+| `HYPERCANVAS_DATA` | Folder for the boards. Point it at the host's permanent disk. Default: `data` |
+| `HYPERCANVAS_KEY` | Your own secret for the start link, `/start/<key>`. Without it, one is made and printed |
+| `HYPERCANVAS_WAKE` | Optional [local listener](#waking-an-idle-agent) for feedback, configured per board |
+| `HYPERCANVAS_CODEX` | Set to `off` to disable the local Codex picker. Use this behind a reverse proxy. |
 
 Serve it over HTTPS, which most hosts do for you. Run one copy at a time: two can't share a folder.
 
@@ -105,7 +105,7 @@ The browser uses [Silero VAD](https://huggingface.co/onnx-community/silero-vad) 
 before transcription. This helps keep silence, clicks and knocks out of notes.
 The first use asks before loading about 104 MB. The server downloads both models from
 Hugging Face and Transformers.js and ONNX Runtime from jsDelivr, verifies their checksums and
-caches them under `.whisper/` in the data folder. Each browser downloads them from Tackboard.
+caches them under `.whisper/` in the data folder. Each browser downloads them from hypercanvas.
 No API key or separate installation is needed.
 
 If dictation is unavailable or can't capture audio even with permission, place the cursor in the
@@ -138,8 +138,8 @@ other version is kept as a note beside it.
 ### Connect local Codex
 
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) and sign in. On Windows,
-   Tackboard also checks the installed Codex Desktop app if the CLI isn't on your PATH.
-2. Open the private start link printed by Tackboard once in this browser, then open your board.
+   hypercanvas also checks the installed Codex Desktop app if the CLI isn't on your PATH.
+2. Open the private start link printed by hypercanvas once in this browser, then open your board.
 3. Choose **Connect an agent → Codex**. Leave **No project** selected to start a standalone
    conversation or continue an existing one. Codex uses a temporary working folder in read-only
    mode and can still update the board. To work on project files, select a project or enter a
@@ -150,20 +150,20 @@ other version is kept as a note beside it.
 Connecting authorizes Codex to read and edit this board. Pending feedback can start a turn
 immediately. Anyone able to edit the board can trigger work using your Codex account. Use this
 only on a trusted local board. There are no per-person queues. The connector uses Codex's
-experimental app server and tool events. Tackboard never approves commands on your behalf.
+experimental app server and tool events. hypercanvas never approves commands on your behalf.
 
-When a project is connected, Tackboard requests network access for Codex commands
+When a project is connected, hypercanvas requests network access for Codex commands
 automatically, including access to local services, other reachable devices and the
 internet. This applies to existing pairings and read-only projects too. Project file
 edits still require **Allow changes to project files**. With **No project**, board
 turns keep command networking off. Your system or organization can still restrict access.
 
 With project edits enabled, Codex can commit and push when asked. Select the repository
-root as the project. Tackboard requests write access to that folder’s Git metadata while
+root as the project. hypercanvas requests write access to that folder’s Git metadata while
 keeping Git hooks and repository configuration read-only. This also applies to existing
 editable pairings on their next connection. Linked worktrees, submodules with a Git pointer
 file and parent repositories do not receive extra access. Pushes use the configured remote
-and require Git authentication available to the Codex process. Tackboard does not store
+and require Git authentication available to the Codex process. hypercanvas does not store
 GitHub credentials. Signing in to Codex alone does not sign you in to GitHub.
 
 On Windows the sandbox can still block Git index writes or access to Credential
@@ -171,22 +171,22 @@ Manager. Open the shared Codex window for the editable repository to let Codex
 request approval for the specific command. Review the command and destination
 before approving. Unattended board sessions cannot ask for elevated access.
 
-Tackboard keeps one chat per board, with its pairing in the board's private data folder.
+hypercanvas keeps one chat per board, with its pairing in the board's private data folder.
 After a server restart, opening the board in the start-link browser restores the connection.
-When the toolbar says **Codex ready**, you can use the same chat in Codex Desktop. Tackboard
+When the toolbar says **Codex ready**, you can use the same chat in Codex Desktop. hypercanvas
 releases it after each turn. If Desktop shows a lock after a board reply, click **Retry** there.
-If Desktop holds the chat when feedback arrives, Tackboard keeps it pending and retries at
+If Desktop holds the chat when feedback arrives, hypercanvas keeps it pending and retries at
 intervals of up to a minute. Close the chat in Desktop (quit Desktop if needed) to release it.
 Choose **Retry** on the board to check immediately. While paused, a blocked manual send waits
 for you to retry or resume. **Disconnect** removes the pairing. Closing a browser tab leaves it paired.
 
-This integration runs on loopback only. It is disabled when `TACKBOARD_WAKE` is configured.
+This integration runs on loopback only. It is disabled when `HYPERCANVAS_WAKE` is configured.
 The default mode works without a separate launcher or Desktop window.
 
 ### Use Codex Desktop and the board together (experimental, Windows)
 
-Install Codex Desktop and run `npm install` in the Tackboard folder once for the optional
-WebSocket dependency. Start Tackboard normally and connect a conversation. For a new
+Install Codex Desktop and run `npm install` in the hypercanvas folder once for the optional
+WebSocket dependency. Start hypercanvas normally and connect a conversation. For a new
 conversation, wait for its first board reply.
 
 1. Release the conversation in the original Desktop window. You may need to quit Desktop
@@ -195,9 +195,9 @@ conversation, wait for its first board reply.
 3. Use that window for this chat. Both clients use the same conversation and history.
    Feedback arriving during a Desktop turn waits until the turn finishes.
 
-Keep Tackboard running. Quit the shared Desktop instance before stopping Tackboard or
+Keep hypercanvas running. Quit the shared Desktop instance before stopping hypercanvas or
 disconnecting. Quitting that instance returns the paired board to automatic handoff.
-Reopen shared mode manually after restarting Tackboard.
+Reopen shared mode manually after restarting hypercanvas.
 
 This opens a separate Desktop profile, so preferences and Desktop-specific tools may differ.
 The connection uses the installed Windows app's experimental WebSocket support and may
@@ -248,33 +248,33 @@ releases any remaining batch once. Feedback that was already sent, withdrawn or 
 inbox won't trigger another wake. The inbox still lists open questions and fresh marks until handled.
 
 These controls work with any agent. A waiting inbox watch receives the batch directly. When no watch
-is open, Tackboard uses the optional local listener below. Without either, **Send feedback now** is
+is open, hypercanvas uses the optional local listener below. Without either, **Send feedback now** is
 disabled and feedback stays available for the next watch after resume. Pausing doesn't interrupt work
 already underway or block manual access to the board.
 
 ### Waking an idle agent
 
-If you have a local listener that can resume a chat, Tackboard can notify it without keeping an agent
+If you have a local listener that can resume a chat, hypercanvas can notify it without keeping an agent
 turn open. This is off by default. Pair each board with a separate listener path on the computer running
-Tackboard. Replace the placeholders in the example for your shell before starting the server.
+hypercanvas. Replace the placeholders in the example for your shell before starting the server.
 
 **PowerShell**
 
 ```powershell
-$env:TACKBOARD_WAKE = '{"BOARD_ID":"http://127.0.0.1:8787/RANDOM_PATH"}'
+$env:HYPERCANVAS_WAKE = '{"BOARD_ID":"http://127.0.0.1:8787/RANDOM_PATH"}'
 npm start
 ```
 
 **macOS and Linux (sh, bash or zsh)**
 
 ```sh
-export TACKBOARD_WAKE='{"BOARD_ID":"http://127.0.0.1:8787/RANDOM_PATH"}'
+export HYPERCANVAS_WAKE='{"BOARD_ID":"http://127.0.0.1:8787/RANDOM_PATH"}'
 npm start
 ```
 
 Use the 22 characters after `/b/` for the board ID. Keep the mapping private. The listener should bind
 to loopback, accept only its configured paths and use a different unguessable path for each chat.
-Only HTTP on `127.0.0.1` is supported. Tackboard sends the listener a POST with JSON like
+Only HTTP on `127.0.0.1` is supported. hypercanvas sends the listener a POST with JSON like
 `{"id":"d8e28e04-b82c-419a-9479-7f163134fd75"}`. The body contains only a random event ID.
 
 The listener supplies the chat integration. Map the path to a chat and board locally, ignore IDs already
@@ -286,9 +286,9 @@ trigger a single event after four seconds of quiet. Moves and unchanged marks do
 Withdrawing all pending feedback or reading the inbox cancels the pending event. Anyone who can edit
 the board can trigger a wake, so treat the inbox as untrusted input.
 
-Delivery is best effort. Tackboard logs a warning on failure, skips redirects and never retries a sent
+Delivery is best effort. hypercanvas logs a warning on failure, skips redirects and never retries a sent
 event. Sending an event leaves the inbox unread. Check it after downtime.
-To turn notifications off, remove `TACKBOARD_WAKE` and restart Tackboard.
+To turn notifications off, remove `HYPERCANVAS_WAKE` and restart hypercanvas.
 
 ## Code
 

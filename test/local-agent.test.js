@@ -119,7 +119,7 @@ for (const shared of [false, true]) {
     await board.notifications.deliver();
     const settings = calls.at(-2).params;
     assert.equal(settings.sandbox, undefined);
-    assert.equal(settings.permissions, 'tackboard-project');
+    assert.equal(settings.permissions, 'hypercanvas-project');
     assert.equal(settings.approvalPolicy, shared ? 'on-request' : 'never');
     assert.equal(turns()[0].approvalPolicy, settings.approvalPolicy);
     if (shared) assert.match(turns()[0].toolOutput.output, /request approval in Codex Desktop/);
@@ -232,7 +232,7 @@ test('local Codex uses the existing pause queue, coalesces feedback and restores
   assert.equal(calls[0].params.sandbox, 'read-only');
   assert.deepEqual(turns()[0].sandboxPolicy, { type: 'readOnly', networkAccess: true });
   assert.deepEqual(turns()[0].input, []);
-  assert.equal(turns()[0].toolOutput.namespace, 'tackboard');
+  assert.equal(turns()[0].toolOutput.namespace, 'hypercanvas');
   assert.ok(!JSON.stringify(turns()).includes('Private note'));
   assert.equal(board.notifications.pending, true);
   assert.match(await read(), /Private note/);

@@ -25,7 +25,7 @@ async function setup(t, redirect = false) {
   listener.listen(0, '127.0.0.1');
   await once(listener, 'listening');
   t.after(() => listener.close());
-  const data = await mkdtemp(join(tmpdir(), 'tackboard-wake-'));
+  const data = await mkdtemp(join(tmpdir(), 'hypercanvas-wake-'));
   const boards = new Boards(data);
   const board = await boards.create('Private board'), other = await boards.create('Other');
   await board.apply([note('old-1', { open: true })]);
@@ -237,8 +237,8 @@ test('a failed delivery leaves feedback available and never follows redirects or
 });
 
 test('wake rejects remote destinations and malformed configuration', async () => {
-  const data = await mkdtemp(join(tmpdir(), 'tackboard-wake-'));
+  const data = await mkdtemp(join(tmpdir(), 'hypercanvas-wake-'));
   for (const wake of ['invalid', '{"board":"http://example.com/"}', '{"board":"http://127.0.0.1@other.test/"}']) {
-    await assert.rejects(serve({ data, port: 0, wake }), /TACKBOARD_WAKE/);
+    await assert.rejects(serve({ data, port: 0, wake }), /HYPERCANVAS_WAKE/);
   }
 });

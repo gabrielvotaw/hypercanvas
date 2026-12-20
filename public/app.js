@@ -1107,7 +1107,7 @@ mic.onclick = async () => {
     if (speech === session && !heard) toast('No speech detected. Try dictating again.');
   } catch (error) {
     if (speech !== session) return;
-    const failure = session.phase === 'loading' ? 'Could not load Whisper. Check the Tackboard server and connection.'
+    const failure = session.phase === 'loading' ? 'Could not load Whisper. Check the hypercanvas server and connection.'
       : session.phase === 'decoding' ? 'Couldn’t transcribe this audio.'
       : error.name === 'NotAllowedError' ? 'Allow microphone access for this site to dictate.'
       : 'Couldn’t capture audio.';
@@ -1160,7 +1160,7 @@ addEventListener('copy', (e) => {
   e.preventDefault();
   const list = copySet();
   e.clipboardData.setData('text/plain', list.map((i) => i.text || i.url || '').filter(Boolean).join('\n\n'));
-  e.clipboardData.setData('application/x-tackboard', JSON.stringify(list));
+  e.clipboardData.setData('application/x-hypercanvas', JSON.stringify(list));
 });
 function copySet() {
   const ids = new Set(selected);
@@ -1187,7 +1187,7 @@ function duplicate(list, at) {
 }
 addEventListener('paste', (e) => {
   if (typing()) return;
-  const data = e.clipboardData, own = data.getData('application/x-tackboard');
+  const data = e.clipboardData, own = data.getData('application/x-hypercanvas') || data.getData('application/x-tackboard');
   e.preventDefault();
   if (own) { try { return duplicate(JSON.parse(own), cursor()); } catch { /* not ours after all */ } }
   if (data.files.length) return addFiles([...data.files], cursor());
@@ -1331,7 +1331,7 @@ async function copy(text, message) {
 }
 const link = location.origin + base;
 const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-$('#copy-link').onclick = () => copy(link, local ? 'Copied. This link only works on this computer until Tackboard is hosted.' : 'Copied. Anyone with this link can edit the board.');
+$('#copy-link').onclick = () => copy(link, local ? 'Copied. This link only works on this computer until hypercanvas is hosted.' : 'Copied. Anyone with this link can edit the board.');
 // Agents that came: working (a request in the last two minutes), watching (a watch is open), or gone.
 const agentLink = $('#agent-link'), AGENT_BUSY = 120_000;
 let agentsHere = []; // { name, at, watching }, `at` in this browser's clock
@@ -1393,7 +1393,7 @@ notifyMenu.onclick = async (event) => {
     else toast(state.until ? 'Agent notifications paused.' : 'Agent notifications resumed.');
   } catch (err) {
     if (err.status === 404 && err.message === 'not found') {
-      notifyMenu.querySelector('p').textContent = 'Restart the Tackboard server or its connector, then reload this page to use notification controls.';
+      notifyMenu.querySelector('p').textContent = 'Restart the hypercanvas server or its connector, then reload this page to use notification controls.';
     } else toast(`Could not update agent notifications. ${err.message}`);
   }
   finally { notifyMenu.inert = false; }

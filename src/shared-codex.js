@@ -51,7 +51,7 @@ export async function sharedServer(exe, args, env, desktopExe) {
 
     async function open(thread, onExit) {
       const path = '/' + randomBytes(32).toString('hex');
-      const base = await mkdtemp(join(tmpdir(), 'tackboard-desktop-'));
+      const base = await mkdtemp(join(tmpdir(), 'hypercanvas-desktop-'));
       const profile = join(base, 'profile');
       if (closed) throw Error('Server closed');
       relay = new WebSocketServer({ host: '127.0.0.1', port: 0, path, perMessageDeflate: false,

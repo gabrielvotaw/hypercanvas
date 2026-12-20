@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { codex, feedback, projects } from './codex.js';
 
 const occupied = /active writer|already open in another app|thread .*in use/i;
-const gitProfile = 'tackboard-project';
+const gitProfile = 'hypercanvas-project';
 // Only a shared Desktop window can show a person the command and ask for consent.
 function approvalPolicy(shared, permissions) {
   return shared && permissions === gitProfile ? 'on-request' : 'never';
@@ -43,7 +43,7 @@ async function projectSettings(cwd) {
 
 function explain(error) {
   const message = error.message || '';
-  if (/^(Tackboard could not start Codex|Codex stopped|Codex timed out)/.test(message)) return message;
+  if (/^(hypercanvas could not start Codex|Codex stopped|Codex timed out)/.test(message)) return message;
   if (/not logged in|login required|authentication required|unauthorized|\b401\b/i.test(message)) return 'Sign in with codex login, then retry.';
   return 'Codex could not open this conversation. Check your CLI version and sign-in, or choose another chat.';
 }
@@ -83,7 +83,8 @@ export class LocalAgent {
           const file = await readFile(this.file, 'utf8').catch(e => { if (e.code !== 'ENOENT') throw e; });
           if (file) {
             const { cwd, thread, title, edit } = JSON.parse(file);
-            this.pairing = { cwd, thread, title, edit: !!cwd && edit === true };
+            this.pairing = { cwd, thread, title: title === 'Tackboard conversation' ? 'hypercanvas conversation' : title,
+              edit: !!cwd && edit === true };
             this.listen();
           }
         }
@@ -124,7 +125,7 @@ export class LocalAgent {
     this.writes = this.writes.then(async () => {
       await writeFile(this.file + '.tmp', text, { mode: 0o600 });
       await rename(this.file + '.tmp', this.file);
-    }).catch(() => this.fail('Could not save this connection. Check the Tackboard data folder.'));
+    }).catch(() => this.fail('Could not save this connection. Check the hypercanvas data folder.'));
     return this.writes;
   }
 
@@ -152,7 +153,7 @@ export class LocalAgent {
     this.release();
     const paused = this.board.notifications.until;
     this.set('waiting', 'This chat is open in another app. Feedback is still in the inbox. ' +
-      (paused ? 'Close the chat there and choose Retry to send while paused.' : 'Tackboard will retry automatically when the chat is free.'));
+      (paused ? 'Close the chat there and choose Retry to send while paused.' : 'hypercanvas will retry automatically when the chat is free.'));
     if (!paused) {
       this.delay = Math.min((this.delay || 5000) * 2, 60000);
       this.retryTimer = setTimeout(() => {
@@ -213,9 +214,9 @@ export class LocalAgent {
       await client.init();
       if (this.client !== client) return false;
       // Codex still needs a working directory. Keep standalone chats out of
-      // Tackboard's source tree and never persist a temporary path as a project.
+      // hypercanvas's source tree and never persist a temporary path as a project.
       if (cwd === null) {
-        const scratch = await mkdtemp(join(tmpdir(), 'tackboard-chat-'));
+        const scratch = await mkdtemp(join(tmpdir(), 'hypercanvas-chat-'));
         if (this.client !== client) { await rmdir(scratch); return false; }
         this.scratch = scratch;
       }
@@ -225,7 +226,7 @@ export class LocalAgent {
       if (cwd && edit) {
         // Some Windows installations restrict the system temp directory.
         if (platform() === 'win32') {
-          const temp = await mkdtemp(join(cwd, '.tackboard-tmp-'));
+          const temp = await mkdtemp(join(cwd, '.hypercanvas-tmp-'));
           if (this.client !== client) { await rmdir(temp); return false; }
           this.scratch = temp;
           settings.config.shell_environment_policy = { set: { TEMP: temp, TMP: temp } };
@@ -247,7 +248,7 @@ export class LocalAgent {
         else if (shared) {
           this.release();
           const message = occupied.test(e.message) ? 'Close this conversation in the original Codex app, then open the shared window again.'
-            : e.code === 'ERR_MODULE_NOT_FOUND' ? 'Run npm install in the Tackboard folder to enable shared windows.'
+            : e.code === 'ERR_MODULE_NOT_FOUND' ? 'Run npm install in the hypercanvas folder to enable shared windows.'
             : 'Could not start shared mode. Check your Windows Codex Desktop installation.';
           this.set('connected', message);
           this.board.notifications.schedule();
@@ -287,7 +288,7 @@ export class LocalAgent {
       if (!turn?.id || turn.status === 'failed') throw Error('Failed turn');
       if (!this.pairing.thread) {
         this.pairing.thread = this.id;
-        this.pairing.title = 'Tackboard conversation';
+        this.pairing.title = 'hypercanvas conversation';
         await this.save();
       }
       return true;
@@ -299,8 +300,8 @@ export class LocalAgent {
 
   event(method, params) {
     if (method === 'closed') return this.fail(params);
-    if (method === 'mcpServer/startupStatus/updated' && params.name === 'tackboard' && params.status === 'failed')
-      return this.fail('The Tackboard tool did not start. Check your Codex CLI installation.');
+    if (method === 'mcpServer/startupStatus/updated' && params.name === 'hypercanvas' && params.status === 'failed')
+      return this.fail('The hypercanvas tool did not start. Check your Codex CLI installation.');
     if (!this.id || params?.threadId !== this.id) return;
     if (method === 'turn/started' && (this.shared || this.state === 'opening') && !this.boardTurn) this.set('working');
     if (method !== 'turn/completed' || this.state !== 'working') return;
