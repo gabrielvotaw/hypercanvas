@@ -271,6 +271,27 @@ test('replies try all four sides and stay adjacent even on a packed board', () =
   assert.equal(Math.abs(p.y), 40, 'offset the reply to leave more of the covered note visible');
 });
 
+test('replying to a screenshot uses the space under the adjacent link without growing the frame', () => {
+  const section = { id: 'canvas', type: 'section', x: 0, y: 0, w: 712, h: 556 };
+  const image = { id: 'screen', type: 'image', in: section.id, x: 24, y: 277, w: 360, h: 250 };
+  const link = { id: 'repo', type: 'link', in: section.id, x: 408, y: 277, w: 280, h: 64 };
+  const above = { id: 'intro', type: 'note', in: section.id, x: 24, y: 56, w: 240, h: 194 };
+  const size = { w: 240, h: 100 };
+  const p = replySpot([section, image, link, above], size, image, i => i);
+  assert.equal(p.in, section.id);
+  assert.ok(p.x >= image.x + image.w && p.x + size.w <= section.w - PAD);
+  assert.ok(p.y >= link.y + link.h + PAD && p.y + size.h <= section.h - PAD);
+});
+
+test('a reply fits between two cards below a wide image', () => {
+  const frame = { id: 'frame', type: 'section', x: 0, y: 0, w: 768, h: 420 };
+  const image = { id: 'image', type: 'image', in: frame.id, x: 24, y: 56, w: 720, h: 200 };
+  const left = { type: 'note', x: 24, y: 296, w: 216, h: 100 };
+  const right = { type: 'note', x: 528, y: 296, w: 216, h: 100 };
+  const p = replySpot([frame, image, left, right], { w: 240, h: 100 }, image, i => i);
+  assert.deepEqual(p, { x: 264, y: 296, in: frame.id });
+});
+
 test('a reply in a crowded section stays by its source even with a distant last row', async (t) => {
   const { board, agent } = await site(t);
   await board.apply([

@@ -175,10 +175,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #my-name-input { width: 150px; border: 0; background: none; font: inherit; color: inherit; outline: 2px solid var(--select); border-radius: 7px 0 0 7px; }
 #status #copy-link { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 #status #copy-link:hover { background: color-mix(in srgb, var(--accent) 88%, var(--panel)); } #copy-link:focus-visible { outline-color: var(--on-accent); }
-#notify-open { display: flex; gap: 6px; align-items: center; }
-#notify-open svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-#notify-open:not(.paused) .slash { display: none; }
+#notify-open { display: flex; gap: 5px; align-items: center; justify-content: center; }
+#notify-open svg { width: 17px; height: 17px; fill: currentColor; flex: none; }
+#notify-open:not(.paused) .play-icon, #notify-open.paused .pause-icon { display: none; }
+#notify-open::after { content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); opacity: .75; }
 #status #notify-open.paused { background: #ffdf89; color: #503309; font-weight: 600; }
+#status #notify-open.paused:hover { background: #ffd36a; }
 #notifications { position: fixed; inset: 58px 12px auto auto; margin: 0; color: var(--ink); background: var(--panel);
   border: 1px solid var(--edge); border-radius: 10px; box-shadow: var(--lift); padding: 8px; width: min(300px, 94vw); max-height: calc(100dvh - 70px); }
 #notifications h2 { margin: 4px 8px; font-size: 15px; }
@@ -209,7 +211,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .note.editing .foot { margin: 4px -7px -5px 0; }
 .note.editing .waiting { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .note.editing.only.selected .grip { display: none; }
-.dictate { display: flex; align-items: center; justify-content: center; margin-left: auto; flex: none; width: 30px; height: 30px; border-radius: 15px; }
+.dictate { display: flex; margin-left: auto; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: 15px; }
 .dictate:hover, .dictate.listening { background: color-mix(in srgb, currentColor 9%, transparent); }
 .dictate:not(.listening) span { display: none; }
 .dictate svg { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
@@ -217,8 +219,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .dictate.listening { width: 100%; gap: 6px; padding: 0 7px; }
 .dictate.listening svg { order: 1; margin-left: auto; color: #b32231; }
 .dictate span { overflow: hidden; text-overflow: ellipsis; }
-.dictate .transcript { flex: 1; opacity: .75; font-style: italic; }
-.dictate .transcript:empty { display: none; }
+.note .interim { opacity: .68; font-style: italic; overflow-wrap: anywhere; pointer-events: none; }
 
 #toast { left: 50%; bottom: 76px; transform: translateX(-50%); padding: 9px 14px; max-width: min(90vw, 460px); background: var(--ink); color: var(--paper); border: 0; }
 #empty { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; padding: 24px; text-align: center; font-size: 18px; color: var(--soft); }
@@ -239,7 +240,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   #title span, #my-name, #agent-link:not(.working, .watching) { display: none; } #agent-link .what { display: none; } #agent-link .dot { margin: 0; } #status { max-width: 60vw; }
   #title { max-width: calc(40vw - 32px) !important; }
   #status button { padding-inline: 7px; }
-  #notify-open span { display: none; }
+  #notify-open::after { display: none; }
   #status #copy-link { white-space: nowrap; }
   #map button { min-width: 40px; height: 36px; } #zoom-level { min-width: 56px; }
   #tools button { width: 37px; height: 42px; } #tools i { margin: 6px 1px; }
@@ -267,7 +268,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #history { right: 12px; top: 60px; bottom: 12px; width: 360px; display: flex; flex-direction: column; box-shadow: var(--lift); z-index: 6; overflow: hidden; }
 #history header { display: flex; align-items: center; padding: 6px 6px 6px 16px; }
 #history h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 650; }
-#history svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#history svg, #connection .close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #history .close { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 5px; }
 #history .close:hover, #history .what:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #history .tabs { display: flex; gap: 4px; padding: 0 12px 10px; border-bottom: 1px solid var(--edge); }
@@ -311,3 +312,31 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #agent-link.working .dot { animation: busy 1.2s ease-in-out infinite; } #agent-link.idle .what { color: var(--soft); }
 @media (prefers-reduced-motion: reduce) { #agent-link.working .dot { animation: none; } }
 .pin.item > .who { left: 12px; transform: translateX(-50%); } /* a pin is drawn at the same size at every zoom already */
+
+/* Local agent setup */
+#connection { width: min(420px, calc(100vw - 32px)); border: 1px solid var(--edge); border-radius: 18px; padding: 22px;
+  color: var(--ink); background: var(--panel); box-shadow: 0 18px 70px #0003; }
+#connection::backdrop { background: #14131c55; }
+#connection header, #connection footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#connection h2 { margin: 0; font-size: 19px; }
+#connection header { margin-bottom: 18px; }
+#connection .close { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; }
+#connection .options, #connection form { display: grid; gap: 12px; }
+#connection .options button, #connection select, #connection input:not([type=checkbox]) { display: block; width: 100%; min-width: 0;
+  padding: 10px 12px; color: inherit; font: inherit; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; text-align: left; }
+#connection label { display: grid; gap: 5px; min-width: 0; font-weight: 600; }
+#connection label.permission { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+#connection select, #connection input { font-weight: 400; }
+#connection small, #connection p { display: block; color: var(--soft); overflow-wrap: anywhere; font-size: 13px; margin: 3px 0 0; }
+#connection .paired { overflow-wrap: anywhere; }
+#connection footer, #connection .paired p, #connection .notice { margin-top: 16px; }
+#connection .notice { padding: 10px; border-radius: 8px; background: var(--agent); color: var(--agent-ink); }
+#connection footer button { padding: 8px 14px; border-radius: 9px; }
+#connection .share-chat { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--edge); }
+#connection .share { width: 100%; padding: 10px; margin-bottom: 5px; border-radius: 9px; }
+#connection button:hover { background: var(--paper); }
+#connection .primary { background: var(--accent); color: var(--on-accent); }
+#connection .primary:hover { background: var(--accent); opacity: .88; }
+#connection :disabled { opacity: .55; cursor: wait; }
+#agent-link.error .dot { background: var(--marker); }
+#agent-link.waiting .dot { background: #d18c28; }

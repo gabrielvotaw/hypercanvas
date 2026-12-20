@@ -70,40 +70,61 @@ export function findSpot(items, size, anchor, measure = box, within) {
   return within ? null : findSpot(items, size, undefined, measure);
 }
 
+// A tall image or wide card can have several neighbours along one edge.
+// Try the gaps between them while keeping the reply alongside the source.
+function slides(start, length, size, boxes, axis, dimension) {
+  const end = start + length - size;
+  if (end <= start) return [];
+  const positions = new Set();
+  for (const b of boxes) {
+    const after = b[axis] + b[dimension] + PAD;
+    const before = b[axis] - PAD - size;
+    if (after > start && after <= end) positions.add(after);
+    if (before > start && before <= end) positions.add(before);
+  }
+  positions.add(end);
+  return [...positions].sort((a, b) => a - b);
+}
+
 /** Keep replies one gap from the source, even when the whole neighbourhood is full. */
 export function replySpot(items, size, anchor, measure = box) {
   const a = measure(anchor), { w, h } = size;
   const home = anchor.in && items.find((i) => i.id === anchor.in && i.type === 'section');
   const s = home && measure(home);
-  const others = placed(items).filter((i) => i !== anchor && i !== home && i.type !== 'draw').map(measure);
+  const others = placed(items).filter((i) => i !== anchor && i !== home && i.type !== 'draw').map(measure)
+    .filter(b => b.x < a.x + a.w + GAP + w && b.x + b.w > a.x - GAP - w &&
+      b.y < a.y + a.h + GAP + h && b.y + b.h > a.y - GAP - h);
   let best, least = Infinity, needsGrowth = false;
+  const candidates = [];
+  const below = x => ({ x, y: a.y + a.h + GAP });
+  const above = x => ({ x, y: a.y - h - GAP });
+  const right = y => ({ x: a.x + a.w + GAP, y });
+  const left = y => ({ x: a.x - w - GAP, y });
   // A small sideways shift can fit a gap or leave a covered note's edge visible.
   for (const shift of [0, 1, -1]) {
     const x = a.x + shift * Math.min(60, a.w / 2, w / 2);
     const y = a.y + shift * Math.min(40, a.h / 2, h / 2);
-    for (const p of [
-      { x, y: a.y + a.h + GAP },
-      { x: a.x + a.w + GAP, y },
-      { x: a.x - w - GAP, y },
-      { x, y: a.y - h - GAP },
-    ]) {
-      // A draft can grow its section to the right or down. Keep clear of its title.
-      if (s && (p.x < s.x + PAD || p.y < s.y + HEAD)) continue;
-      const grows = s && (p.x + w + PAD > s.x + s.w || p.y + h + PAD > s.y + s.h);
-      let covered = 0;
-      for (const b of others) {
-        const dx = Math.min(p.x + w, b.x + b.w) - Math.max(p.x, b.x);
-        const dy = Math.min(p.y + h, b.y + b.h) - Math.max(p.y, b.y);
-        if (dx > 0 && dy > 0) covered += dx * dy;
-      }
-      // Prefer a clear spot inside the current frame, then a clear spot that grows it.
-      if (covered < least || (covered === least && needsGrowth && !grows)) {
-        best = p;
-        least = covered;
-        needsGrowth = grows;
-      }
-      if (!least && !needsGrowth) return home ? { ...best, in: home.id } : best;
+    candidates.push(below(x), right(y), left(y), above(x));
+  }
+  for (const x of slides(a.x, a.w, w, others, 'x', 'w')) candidates.push(below(x), above(x));
+  for (const y of slides(a.y, a.h, h, others, 'y', 'h')) candidates.push(right(y), left(y));
+  for (const p of candidates) {
+    // A draft can grow its section to the right or down. Keep clear of its title.
+    if (s && (p.x < s.x + PAD || p.y < s.y + HEAD)) continue;
+    const grows = s && (p.x + w + PAD > s.x + s.w || p.y + h + PAD > s.y + s.h);
+    let covered = 0;
+    for (const b of others) {
+      const dx = Math.min(p.x + w, b.x + b.w) - Math.max(p.x, b.x);
+      const dy = Math.min(p.y + h, b.y + b.h) - Math.max(p.y, b.y);
+      if (dx > 0 && dy > 0) covered += dx * dy;
     }
+    // Prefer a clear spot inside the current frame, then a clear spot that grows it.
+    if (covered < least || (covered === least && needsGrowth && !grows)) {
+      best = p;
+      least = covered;
+      needsGrowth = grows;
+    }
+    if (!least && !needsGrowth) return home ? { ...best, in: home.id } : best;
   }
   best ??= { x: a.x, y: a.y + a.h + GAP };
   return home ? { ...best, in: home.id } : best;

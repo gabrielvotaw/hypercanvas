@@ -4,28 +4,40 @@ import { serve } from './src/server.js';
 // Hosts set PORT. Without it this is someone's own computer, so stay private to it.
 const { PORT, HOST, TACKBOARD_DATA = 'data', TACKBOARD_KEY } = process.env;
 const port = PORT ? Number(PORT) : 4747;
-const app = await serve({
-  data: TACKBOARD_DATA,
-  port,
-  host: HOST || (PORT ? '0.0.0.0' : '127.0.0.1'),
-  key: TACKBOARD_KEY,
-  wake: process.env.TACKBOARD_WAKE,
-}).catch((err) => {
-  console.error(err.code === 'EADDRINUSE' ? `Port ${port} is in use. If Tackboard is already running, open http://localhost:${port}` : err);
-  process.exit(1);
-});
 
-console.log(`Tackboard is running at ${app.address}`);
-console.log(`Make new boards from this private link: ${app.startLink}`);
-if (process.argv.includes('--open')) {
-  const [cmd, args] = process.platform === 'darwin' ? ['open', []] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '']] : ['xdg-open', []];
-  spawn(cmd, [...args, app.startLink], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+export function start(sessions) {
+  return serve({
+    sessions,
+    data: TACKBOARD_DATA,
+    port,
+    host: HOST || (PORT ? '0.0.0.0' : '127.0.0.1'),
+    key: TACKBOARD_KEY,
+    wake: process.env.TACKBOARD_WAKE,
+    localCodex: !process.env.TACKBOARD_WAKE && process.env.TACKBOARD_CODEX !== 'off',
+  });
 }
 
-let stopping = false;
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, async () => {
-  if (stopping) process.exit(1);
-  stopping = true;
-  await app.close();
-  process.exit(0);
-});
+if (!new URL(import.meta.url).searchParams.has('tackboardDev')) await run();
+
+async function run() {
+  const app = await start().catch((err) => {
+    console.error(err.code === 'EADDRINUSE' ? `Tackboard did not start. Port ${port} is already in use. To restart Tackboard, stop the existing server first, then run npm start again.` : err);
+    process.exit(1);
+  });
+
+  console.log(`Tackboard is running at ${app.address} (PID ${process.pid}). Press Ctrl+C here to stop it.`);
+  console.log(`Make new boards from this private link: ${app.startLink}`);
+  if (process.argv.includes('--open')) {
+    const [cmd, args] = process.platform === 'darwin' ? ['open', []] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '']] : ['xdg-open', []];
+    spawn(cmd, [...args, app.startLink], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  }
+
+  let stopping = false;
+  async function stop() {
+    if (stopping) return;
+    stopping = true;
+    await app.close();
+    process.exit(0);
+  }
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, stop);
+}

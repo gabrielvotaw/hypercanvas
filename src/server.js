@@ -7,10 +7,16 @@ import { ASSET_NAME, MAX_ASSET_BYTES, MIME } from './images.js';
 import { Boards } from './boards.js';
 import { agent } from './agent.js';
 import { configureWake } from './wake.js';
+import { speechFiles } from './speech.js';
+import { LocalAgent } from './local-agent.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const FILES = {
   '/app.js': 'text/javascript; charset=utf-8',
+  '/connection.js': 'text/javascript; charset=utf-8',
+  '/dictation.js': 'text/javascript; charset=utf-8',
+  '/capture.js': 'text/javascript; charset=utf-8',
+  '/whisper.js': 'text/javascript; charset=utf-8',
   '/geometry.js': 'text/javascript; charset=utf-8',
   '/sections.js': 'text/javascript; charset=utf-8',
   '/search.js': 'text/javascript; charset=utf-8',
@@ -27,12 +33,23 @@ const PRIVATE = { 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, no
  * Start the site. Boards are kept in `data`. New boards can only be made by someone
  * with the start key, so strangers who find the site can't fill the disk.
  */
-export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake } = {}) {
+export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake, localCodex = false, sessions = new Map() } = {}) {
   await fs.mkdir(data, { recursive: true });
   const startKey = key || await savedKey(path.join(data, 'start-key'));
   const boards = new Boards(data);
+  const speech = speechFiles(data);
   const stopWake = await configureWake(boards, wake);
   const streams = new Set();
+  const local = localCodex && !wake && ['localhost', '127.0.0.1', '::1'].includes(host);
+  const connections = sessions;
+  function boardUrl(id) {
+    const { family, port } = server.address();
+    return `http://${family === 'IPv6' ? '[::1]' : '127.0.0.1'}:${port}/b/${id}`;
+  }
+  const restored = new Map();
+  for (const id of sessions.keys()) {
+    if (local) restored.set(id, await boards.open(id));
+  }
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {
@@ -50,8 +67,11 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake }
     const [, top, id, action, ...rest] = url.pathname.split('/').map(decodeURIComponent);
     const get = req.method === 'GET' || req.method === 'HEAD', post = req.method === 'POST';
     if (!get && !post) return send(res, 405, 'Not supported\n');
+    if (local && post && req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)
+      return json(res, { error: 'Cross-site requests are not allowed.' }, 403);
 
     if (get && FILES[url.pathname]) return page(res, url.pathname.slice(1), FILES[url.pathname]);
+    if (get && url.pathname.startsWith('/speech/v2/')) return speech(res, url.pathname.slice('/speech/v2/'.length));
     if (get && (url.pathname === '/' || (top === 'start' && id && !action))) return page(res, 'home.html');
     if (get && url.pathname === '/health') return send(res, 200, 'ok\n');
     if (get && url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n');
@@ -70,6 +90,19 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake }
     if (action === 'agent') return forAgent(req, res, board, url, rest.filter(Boolean));
     if (rest.length) return json(res, { error: 'not found' }, 404);
     switch (`${req.method} ${action}`) {
+      case 'POST codex': {
+        const port = server.address().port;
+        const hosts = ['localhost', '127.0.0.1', '[::1]'].map(name => name + ':' + port);
+        if (!local || !hosts.includes(req.headers.host) || req.headers.origin !== 'http://' + req.headers.host ||
+            Object.keys(req.headers).some(key => /^(forwarded$|x-forwarded-)/.test(key)))
+          return json(res, { error: 'Local Codex is unavailable on this server.' }, 403);
+        const params = JSON.parse(await body(req, 10000));
+        if (!same(params.key, startKey)) return json(res, { error: 'Open the private start link in this browser first, then reload this board.' }, 403);
+        if (!connections.has(id)) {
+          connections.set(id, new LocalAgent(board, boardUrl(id)));
+        }
+        return json(res, await connections.get(id).request(params));
+      }
       case 'GET board': return json(res, { name: board.name, items: board.all() });
       case 'GET events': return events(res, board, url.searchParams.get('page'));
       case 'GET notifications': return json(res, board.notifications.status());
@@ -138,14 +171,39 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake }
   }
 
   await new Promise((ok, fail) => { server.once('error', fail); server.listen(port, host, ok); });
+  for (const [id, connection] of sessions) {
+    const board = restored.get(id);
+    if (!board || board.dir !== connection.board.dir || connection.url !== boardUrl(id) ||
+        !connection.shared || !connection.client) {
+      connection.close();
+      sessions.delete(id);
+      continue;
+    }
+    connection.board = board;
+    connection.listen(connection.state);
+  }
   const address = `http://localhost:${server.address().port}`;
   return {
     boards, address, startLink: `${address}/start/${startKey}`,
-    async close() {
-      await boards.stopNotifications();
-      stopWake();
-      for (const res of streams) res.end();
+    get agentBusy() {
+      return [...connections.values()].some(c => c.locked || c.state === 'working' ||
+        c.state === 'opening' || c.state === 'connecting' || (c.client && !c.shared));
+    },
+    async close({ preserveShared = false } = {}) {
       server.close();
+      for (const res of streams) res.end();
+      const writes = [];
+      for (const [id, connection] of connections) {
+        if (preserveShared && connection.shared && connection.client) delete connection.board.wake;
+        else {
+          connection.close();
+          connections.delete(id);
+        }
+        writes.push(connection.writes);
+      }
+      await boards.stopNotifications();
+      await Promise.all(writes);
+      stopWake();
       server.closeIdleConnections();
       await boards.flush();
       server.closeAllConnections();
@@ -166,7 +224,11 @@ async function page(res, file, type = 'text/html; charset=utf-8', status = 200) 
   const content = await fs.readFile(path.join(PUBLIC, file));
   res.writeHead(status, {
     ...PRIVATE, 'content-type': type, 'cache-control': type.startsWith('font') ? 'public, max-age=31536000' : 'no-cache',
-    'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'cross-origin-opener-policy': 'same-origin',
+    'cross-origin-embedder-policy': 'require-corp',
+    'content-security-policy': file === 'whisper.js'
+      ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'"
+      : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   });
   res.end(content);
 }

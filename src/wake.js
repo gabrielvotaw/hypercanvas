@@ -78,6 +78,7 @@ export class Notifications {
     if (release && !this.until) return { ...this.status(), sent: false };
     if (action !== 'send') {
       this.stop();
+      if (!release) this.board.wake?.pause?.();
       const minutes = action === '15m' ? 15 : 60;
       this.until = action === 'resume' ? 0 : action === 'indefinite' ? -1 : Date.now() + minutes * 60_000;
       this.scheduleResume();
@@ -86,7 +87,7 @@ export class Notifications {
     this.publish();
     await this.board.save();
     const sent = await delivery;
-    return { ...this.status(), sent, ...(delivery && !sent && { failed: true }) };
+    return { ...this.status(), sent, ...(delivery && !sent && (this.board.wake?.waiting?.() ? { waiting: true } : { failed: true })) };
   }
 
   update(changed, feedback) {
@@ -105,6 +106,7 @@ export class Notifications {
         added = true;
       }
     }
+    if (pending && !this.pending) this.board.wake?.pause?.();
     if (pending !== this.pending) this.publish();
     if (added || !this.pending) this.schedule();
   }
@@ -127,6 +129,7 @@ export class Notifications {
   }
 
   clear() {
+    this.board.wake?.acknowledge?.();
     clearTimeout(this.timer);
     this.timer = null;
     this.questions.clear();
@@ -137,6 +140,8 @@ export class Notifications {
   deliver() {
     this.timer = null;
     if (!this.pending || !this.ready) return false;
+    // The local Codex tool acknowledges the batch by actually reading the inbox.
+    if (!this.waiters.size && this.board.wake?.local) return this.board.wake.notify();
     this.clear();
     if (!this.waiters.size) return this.board.wake.notify();
     for (const finish of this.waiters) finish();

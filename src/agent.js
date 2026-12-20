@@ -72,7 +72,7 @@ curl -s -X POST "$BOARD/tidy/ID"    close the gaps in a section: what it holds g
   Don't bring back ideas that were crossed out.
 - When you offer options, add each one as its own image or note, so people can mark them one by one.
 - Keep notes short: one idea each.
-- The toolbar bell pauses automatic wakes for this board. A watch waits until notifications resume
+- The toolbar pause button stops automatic wakes for this board. A watch waits until notifications resume
   or someone sends the batch. You can still read the inbox manually.
 ${board.wake ? '- Local wake events are enabled. If a listener resumed this chat, read inbox?as=YOUR-NAME once\n  per new event ID and skip the background watch.\n' : ''}- To watch the board, run  curl -sN "$BOARD/inbox?wait=1&as=YOUR-NAME"  in the background. The
   board shows people you are watching. It ends when something new comes in: a question, a comment,

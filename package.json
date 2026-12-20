@@ -4,6 +4,15 @@
   "description": "A simple infinite canvas. Each board is a private link, for people and agents.",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node server.js", "test": "node --test" },
-  "engines": { "node": ">=20" }
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node dev.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "optionalDependencies": {
+    "ws": "8.23.4"
+  }
 }

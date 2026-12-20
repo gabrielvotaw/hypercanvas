@@ -31,13 +31,40 @@
   <button id="search-open" aria-label="Find on this board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.3 15.3L20 20"/></svg></button>
   <button id="my-name" title="Shown on what you add. Optional."></button>
   <input id="my-name-input" aria-label="Your name" placeholder="Your name" maxlength="60" hidden>
-  <button id="agent-link" title="Copy the text that connects a coding agent to this board"><span class="dot" hidden></span><span class="what">Connect an agent</span></button>
+  <button id="agent-link" title="Connect an agent" aria-haspopup="dialog"><span class="dot" hidden></span><span class="what">Connect an agent</span></button>
   <button id="notify-open" popovertarget="notifications" title="Pause agent notifications" aria-label="Pause agent notifications">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0114 0v4l2 4H3l2-4zM10 21h4"/><path class="slash" d="M2 2l20 20"/></svg>
-    <span hidden>Paused</span>
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <g class="pause-icon"><rect x="4" y="3" width="4.5" height="14" rx="1.2"/><rect x="11.5" y="3" width="4.5" height="14" rx="1.2"/></g>
+      <path class="play-icon" d="M5 3.8Q5 2 6.6 2.9L17 9Q18.6 10 17 11L6.6 17.1Q5 18 5 16.2Z"/>
+    </svg>
   </button>
   <button id="copy-link">Copy link</button>
 </div>
+
+<dialog id="connection" aria-labelledby="connection-title">
+  <header><h2 id="connection-title">Connect an agent</h2><button type="button" class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></header>
+  <div class="options">
+    <button id="choose-codex"><strong>Codex</strong><small>Connect a conversation on this computer</small></button>
+    <button id="copy-agent"><strong>Copy instructions</strong><small>Paste into Claude Code or another agent</small></button>
+  </div>
+  <form hidden>
+    <label>Project<select id="codex-project"></select></label>
+    <label hidden>Full path to project folder<input id="codex-folder" autocomplete="off" spellcheck="false"></label>
+    <label>Conversation<select id="codex-chat"></select></label>
+    <label class="permission"><input type="checkbox" id="codex-edit"> Allow changes to project files</label>
+    <p><span class="access"></span> Pending and new feedback can start turns using your Codex account. Only connect a board you trust.</p>
+    <footer><button type="button" class="back">Back</button><button class="primary">Connect</button></footer>
+  </form>
+  <div class="paired" hidden>
+    <strong></strong><small></small><p></p>
+    <div class="share-chat" hidden>
+      <button class="share primary">Open shared Codex window</button>
+      <small>Experimental · Use this chat in Desktop and on the board at the same time. Close the chat in the original window first.</small>
+    </div>
+    <footer><button class="disconnect">Disconnect</button><button class="retry primary" hidden>Retry</button></footer>
+  </div>
+  <p class="notice" role="status" hidden></p>
+</dialog>
 
 <aside id="notifications" popover aria-labelledby="notify-title">
   <h2 id="notify-title">Pause agent notifications</h2>
@@ -48,8 +75,8 @@
     <button data-action="indefinite">Until I resume</button>
   </div>
   <div id="resume-choices" hidden>
-    <button data-action="send">Send feedback now</button>
     <button data-action="resume">Resume notifications</button>
+    <button data-action="send">Send feedback now</button>
   </div>
 </aside>
 
