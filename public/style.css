@@ -207,7 +207,81 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #map button { flex: 1; height: 30px; outline-offset: -3px; } #zoom-level { flex: 2 !important; font-variant-numeric: tabular-nums; }
 #map button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 
-#actions { display: flex; transform: translate(-50%, -100%); box-shadow: var(--lift); overflow: hidden; white-space: nowrap; }
+#actions { display: flex; transform: translate(-50%, -100%); box-shadow: var(--lift); overflow: auto; max-width: calc(100vw - 16px); white-space: nowrap; }
+#comparison { width: min(440px, 95vw); max-height: 94dvh; padding: clamp(12px, 3vw, 24px); background: var(--panel);
+  color: var(--ink); border: 1px solid var(--edge); border-radius: 18px; box-shadow: var(--lift); overflow-wrap: anywhere; }
+#comparison::backdrop { background: #14131c55; }
+#comparison :is(header, footer, label, .choices) { display: flex; align-items: center; gap: 10px; }
+#comparison :is(header, footer) { justify-content: space-between; }
+#comparison h2 { margin: 0; font-size: 19px; }
+#comparison .session { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 12px; }
+#comparison .hint { color: var(--soft); margin: 0; }
+#comparison :is(button, input, select, details) { font: inherit; background: var(--paper); color: inherit; border: 1px solid var(--edge); border-radius: 9px; padding: 9px 14px; }
+#comparison input[type=checkbox] { margin: 0; width: 17px; height: 17px; accent-color: var(--select); }
+#comparison button { font-weight: 600; }
+#comparison button.close { display: grid; place-items: center; padding: 0; border: none; background: transparent; border-radius: 50%; flex: none; width: 32px; height: 32px; font: 22px/1 system-ui; }
+#comparison button:hover:enabled { box-shadow: inset 0 0 0 1px var(--select); }
+#comparison button:disabled { opacity: .45; cursor: default; }
+#comparison .primary { background: var(--accent); color: var(--on-accent); }
+#comparison [role=alert] { color: var(--marker); }
+.item.comparison { display: flex; flex-direction: column; padding: 13px 15px; background: var(--panel); border-radius: 12px;
+  box-shadow: var(--lift); border: 1px solid var(--edge); container-type: inline-size; }
+.comparison .words { font-size: 17px; font-weight: 650; padding-right: 76px; cursor: grab; }
+.comparison .expand, .large-comparison header button { font-weight: 600; font-size: 13px; padding: 4px 9px;
+  border-radius: 7px; border: 1px solid var(--edge); background: var(--paper); }
+.comparison .expand { position: absolute; right: 15px; top: 12px; }
+.comparison .expand:hover, .large-comparison header button:hover { border-color: var(--select); }
+.large-comparison { width: calc(100vw - 24px); height: calc(100dvh - 24px); max-width: none; max-height: none; padding: 14px 18px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 14px; container-type: inline-size; }
+.large-comparison[open] { display: flex; flex-direction: column; }
+.large-comparison::backdrop { background: #14131c88; }
+.large-comparison header { display: flex; gap: 12px; align-items: center; justify-content: space-between; font-size: 18px; }
+.large-comparison header strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.comparison:not(.editing) .words { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.comparison .progress { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--soft); margin: 2px 0 12px; padding-bottom: 8px; cursor: grab;
+  background: linear-gradient(to right, var(--like) var(--progress, 0%), var(--edge) 0) bottom / 100% 3px no-repeat; }
+.comparison > .progress:has(button:not([hidden])) { margin-top: 12px; }
+.comparison .progress span { margin-right: auto; }
+.comparison .progress button { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); background: var(--paper); padding: 3px 8px; border-radius: 6px; font-weight: 600; }
+.comparison .progress button:hover { box-shadow: inset 0 0 0 1px var(--select); }
+.large-comparison .progress { cursor: default; gap: 12px; margin: 12px 0 16px; padding-bottom: 14px; font-size: 13px; }
+.large-comparison .progress button { padding: 6px 12px; }
+@container (min-width: 760px) {
+  .large-comparison .review .ballot { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 14px; }
+  .large-comparison .ballot .hint { grid-column: 1 / -1; }
+}
+.review { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 10px; overflow: auto; overscroll-behavior: contain;
+  overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.review .round-body { display: flex; flex-direction: column; gap: 10px; overflow: auto; flex: 1; min-height: 80px; }
+.review .round-body > * { flex-shrink: 0; }
+.review .candidates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; flex: 1; }
+.review article { background: var(--paper); border-radius: 9px; border: 1px solid var(--edge); padding: 10px;
+  display: flex; flex-direction: column; align-items: start; gap: 10px; min-width: 0; }
+.review article:has(button) { cursor: pointer; }
+.review article:has(button:hover), .review article:has(button):hover { border-color: var(--select); }
+.review article:has([aria-pressed=true]) { border-color: var(--like); box-shadow: inset 0 0 0 1px var(--like); }
+.review :is(img, video, audio) { width: 100%; object-fit: contain; margin: auto; max-height: 100%; }
+.review :is(img, video) { height: 120px; flex: 1; }
+.review .sample { white-space: pre-wrap; font-size: 15px; }
+.review a { color: inherit; }
+.review .ballot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.review .hint, .review output { font-size: 12px; color: var(--soft); }
+.review :is(button, textarea) { border-radius: 7px; background: var(--panel); border: 1px solid var(--edge); padding: 6px 10px; font: inherit; color: inherit; }
+.review textarea { width: 100%; resize: vertical; max-height: 40dvh; min-height: 35px; user-select: text; }
+.review :is(textarea, button, summary):focus-visible { outline-offset: -2px; }
+.review button { font-weight: 600; font-size: 13px; user-select: none; }
+.review button:hover:enabled { border-color: var(--select); }
+.review button[aria-pressed=true] { background: var(--person); color: var(--person-ink); border-color: var(--person-edge); }
+.review button[aria-pressed=true]::before { content: '✓ '; }
+.review .primary { background: var(--accent); color: var(--on-accent); }
+.review button:disabled { opacity: .45; cursor: default; }
+.review footer, .review .score { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.review footer button:last-child, .review .score b:last-child { margin-left: auto; }
+.review .score, .review details { padding: 8px 10px; border-radius: 8px; background: var(--paper); }
+.review summary { cursor: pointer; }
+.review details[open] summary { margin-bottom: 10px; }
+.review details p { white-space: pre-wrap; }
+@container (max-width: 340px) { .review button { padding-inline: 6px; } }
 #actions button { padding: 6px 12px; outline-offset: -3px; } #actions button + button { border-left: 1px solid var(--edge); }
 #actions button:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .note.editing .foot { margin: 4px -7px -5px 0; }

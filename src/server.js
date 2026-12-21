@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ASSET_NAME, MAX_ASSET_BYTES, MIME } from './images.js';
 import { Boards } from './boards.js';
+import { viewComparison, updateComparison } from './comparison.js';
 import { agent } from './agent.js';
 import { configureWake } from './wake.js';
 import { speechFiles } from './speech.js';
@@ -14,6 +15,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pu
 const FILES = {
   '/app.js': 'text/javascript; charset=utf-8',
   '/connection.js': 'text/javascript; charset=utf-8',
+  '/compare.js': 'text/javascript; charset=utf-8',
   '/dictation.js': 'text/javascript; charset=utf-8',
   '/capture.js': 'text/javascript; charset=utf-8',
   '/whisper.js': 'text/javascript; charset=utf-8',
@@ -42,6 +44,8 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake, 
   const streams = new Set();
   const local = localCodex && !wake && ['localhost', '127.0.0.1', '::1'].includes(host);
   const connections = sessions;
+  // Keep the same Desktop host when the dev watcher replaces the HTTP server.
+  const desktopPool = [...sessions.values()].find(c => c.shared && c.desktopPool)?.desktopPool ?? {};
   function boardUrl(id) {
     const { family, port } = server.address();
     return `http://${family === 'IPv6' ? '[::1]' : '127.0.0.1'}:${port}/b/${id}`;
@@ -87,7 +91,13 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake, 
 
     if (action === undefined && get) return page(res, 'index.html');
     if (action === 'assets' && get && rest.length === 1) return asset(req, res, board, rest[0]);
-    if (action === 'agent') return forAgent(req, res, board, url, rest.filter(Boolean));
+    if (action === 'agent') {
+      // Desktop can retain a loaded thread after its board disconnects.
+      const session = req.headers['x-hypercanvas-session'];
+      if (session !== undefined && !same(connections.get(id)?.client?.sessionId, session))
+        return send(res, 403, 'Board disconnected. Reopen this chat from the board.');
+      return forAgent(req, res, board, url, rest.filter(Boolean));
+    }
     if (rest.length) return json(res, { error: 'not found' }, 404);
     switch (`${req.method} ${action}`) {
       case 'POST codex': {
@@ -99,7 +109,9 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake, 
         const params = JSON.parse(await body(req, 10000));
         if (!same(params.key, startKey)) return json(res, { error: 'Open the private start link in this browser first, then reload this board.' }, 403);
         if (!connections.has(id)) {
-          connections.set(id, new LocalAgent(board, boardUrl(id)));
+          const connection = new LocalAgent(board, boardUrl(id));
+          connection.desktopPool = desktopPool;
+          connections.set(id, connection);
         }
         return json(res, await connections.get(id).request(params));
       }
@@ -121,6 +133,8 @@ export async function serve({ data, port = 4747, host = '127.0.0.1', key, wake, 
         return json(res, { saved: await board.apply(ops, { feedback: true }) });
       }
       case 'GET history': return json(res, board.history());
+      case 'GET comparison': return json(res, viewComparison(board, url.searchParams.get('id'), req.headers['x-voter'], url.searchParams.get('round')));
+      case 'POST comparison': return json(res, await updateComparison(board, JSON.parse(await body(req, 10000)), req.headers['x-voter']));
       case 'POST undo': case 'POST redo': {
         const { id: change } = JSON.parse(await body(req, 10_000));
         return json(res, await board.revert(change, action === 'undo'));

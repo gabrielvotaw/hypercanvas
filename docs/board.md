@@ -31,6 +31,37 @@ Click the hypercanvas icon beside the board name to return to your recent boards
 
 Only the person who starts playback hears the sound. One item plays at a time.
 
+## Blind comparisons
+
+Select 2–12 notes, headings, pictures, videos, sounds or links and choose **Compare**.
+Give the comparison a title. Show all the options together or compare every pair,
+with up to three passes. **Add to canvas** creates one widget. Drag its title to move
+it, double-click to rename it, or select it and drag the bottom-right handle to resize it.
+Choose **Expand** to use the window for a closer look. Press Escape or **Close** to return
+to the same spot on the canvas with your selections and draft feedback intact.
+You can run several comparisons independently. Edits to the originals leave the rounds unchanged.
+
+By default, each round shuffles the options and hides labels, authors, captions and link titles.
+You can turn either setting off. Blind mode hides clues in the presentation only.
+The content and URLs may identify an option, and the originals remain on the board.
+
+Pick one option, pick several for a tie, or choose **Reject all**. Add optional feedback,
+then click **Vote**. Everyone with the board link can participate. Each browser profile
+has one vote per round and can update it until the round ends. When everyone has voted,
+any voter can choose **Next round** or **Reveal results**.
+
+Before reveal, use **Back** and **Next** to review rounds one at a time without moving anyone else.
+Choose **Update vote** to replace your vote or feedback, then **Current round** to jump
+back to the live round. Only votes submitted in this browser profile can be changed.
+Submitted votes and progress survive refreshes.
+Settle the widget to put it away with its results.
+
+Each round splits one point by vote share. Ties split that vote equally. A rejection
+awards no points for that vote. Scores add up across appearances. Expand a round to
+see the options, their identities, votes and comments. **Save summary note** optionally
+adds the outcome to the canvas. [Agents can create comparisons and read results](agents.md#comparisons)
+directly from the widget.
+
 ## Sections and locks
 
 An item belongs to a section when its center is inside the frame. Drag the title to

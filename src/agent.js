@@ -1,6 +1,7 @@
 // The plain text side of a board, for agents. Everything works with curl, so there is
 // nothing to install: give an agent the link and it can read, reply and add.
 import { label, newId, oneLine } from './boards.js';
+import { createComparison, viewComparison } from './comparison.js';
 import { addSpot, box, findSpot, nearest, nextIn, replySpot } from '../public/layout.js';
 import { SUPPORTED, isSound, sniff } from './images.js';
 import { HEAD, PAD, canHold, sectionFor, tidied } from '../public/sections.js';
@@ -20,6 +21,8 @@ PowerShell:      $BOARD="${url}/agent"
 curl -s "$BOARD/ls"                 everything on the board
 curl -s "$BOARD/inbox"              what is new: questions, comment pins, likes and rejects
 curl -s "$BOARD/show/ID"            one item in full, and what it is connected to
+curl -s "$BOARD/results/ID"         comparison progress, then scores and feedback after reveal (JSON)
+                                    Use ?summary=1 for totals or ?round=3 for just the third round.
 curl -s "$BOARD/section/ID"         one section in reading order, with full notes and captions,
                                     decisions, media links and related comments. Get the ID from ls.
 curl -s "$BOARD/find?q=launch+plan" what has all of these words, in any order (or was written by
@@ -29,6 +32,12 @@ curl -s "$BOARD/settled"            threads people put away when they were done.
 Images, videos and sounds are listed as links. Download the ones that matter and look at them.
 
 ## Write
+curl -s "$BOARD/compare" --data-binary @rounds.json   one comparison widget, no extra notes
+JSON example {"title":"Best draft","blind":true,"shuffle":true,"rounds":[{"prompt":"Opening","options":[{"label":"Alpha","text":"Hello"},{"label":"Beta","text":"Hi"}]}]}
+Use 1–200 rounds with 2–12 options each. Repeat each candidate's label across rounds to total scores.
+Options accept text, url, source (existing item ID) or asset (uploaded filename). With media, text is a caption.
+curl -s "$BOARD/upload" --data-binary @take.wav   upload without adding to canvas. In MCP send base64 as body.
+For the board tool, send compare with the JSON as body text, then results/ID to read results.
 The body is the content: some text, a link, or an image, video or sound file.
 curl -s "$BOARD/reply/ID" --data-binary "Your answer"
 curl -s "$BOARD/reply/ID" --data-binary @picture.png
@@ -94,10 +103,28 @@ export async function agent(board, url, { method, parts, query, body }) {
   const writing = method === 'POST' || dry; // a dry run changes nothing
   const signature = oneLine(query.get('as'), 60) || 'Agent';
   board.agentSeen(signature); // so people can see it is here
-  const run = { '': () => guide(board, url), ls, show, section, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle, unsettle }[command];
+  const run = { '': () => guide(board, url), ls, show, section, find, inbox, settled, add, reply, edit, done, connect, rm, tidy, settle, unsettle, compare, results, upload }[command];
   if (!run) throw new NotFound(`there is no "${command}". See ${url}/agent`);
-  if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy', 'settle', 'unsettle'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
+  if (!writing && ['add', 'reply', 'edit', 'done', 'connect', 'rm', 'tidy', 'settle', 'unsettle', 'compare', 'upload'].includes(command)) throw new Error(`"${command}" changes the board, so send it as a POST (curl --data-binary or -X POST)`);
   return run();
+
+  async function compare() {
+    return JSON.stringify(await createComparison(board, JSON.parse(body.toString('utf8')), signature));
+  }
+  function results() {
+    const data = viewComparison(board, a);
+    if (data.rounds && query.has('round')) {
+      const n = Number(query.get('round'));
+      if (!Number.isInteger(n) || n < 1 || n > data.total) throw new Error('Choose a round from 1 to ' + data.total);
+      return JSON.stringify({ id: a, round: n, ...data.rounds[n - 1] });
+    }
+    if (query.get('summary') === '1') delete data.rounds;
+    return JSON.stringify(data);
+  }
+  async function upload() {
+    const bytes = query.get('encoding') === 'base64' ? Buffer.from(body.toString('ascii'), 'base64') : body;
+    return JSON.stringify(await board.addAsset(bytes));
+  }
 
   function need(id) {
     const item = board.items.get(id);
@@ -435,6 +462,10 @@ function point(text) {
 
 const MARK = { like: 'liked', no: 'crossed out', lock: 'locked in' };
 function line(url, item, board) {
+  if (item.type === 'comparison') {
+    const c = board.comparisons.get(item.id);
+    if (c) return itemHeader(url, item, board, oneLine(item.text, 100) + ' · ' + c.round + '/' + c.entries.length + ' completed · results/' + item.id);
+  }
   const text = oneLine(item.text);
   return itemHeader(url, item, board, text.length > 240 ? `${text.slice(0, 240)}… (see show/${item.id})` : text);
 }

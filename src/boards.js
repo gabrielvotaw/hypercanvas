@@ -15,7 +15,7 @@ const ID = /^[a-z0-9-]{4,40}$/;
 const PAGE = /^[A-Za-z0-9_-]{8,40}$/;
 const BUSY = ['writing', 'moving'];
 const BUSY_FOR = 8000; // pages say they are still busy every 3 seconds
-const TYPES = ['note', 'heading', 'image', 'audio', 'link', 'arrow', 'draw', 'pin', 'section'];
+const TYPES = ['note', 'heading', 'image', 'audio', 'link', 'arrow', 'draw', 'pin', 'section', 'comparison'];
 const NUMBERS = ['x', 'y', 'w', 'h', 'z', 'size', 'createdAt', 'updatedAt'];
 const STRINGS = ['text', 'url', 'asset', 'from', 'to', 'points', 'by', 'on', 'in', 'mark', 're']; // re: what it answers
 // open: a question waiting for an agent, or a comment pin that isn't resolved.
@@ -56,6 +56,7 @@ export function clean(raw) {
   if (item.re && !ID.test(item.re)) delete item.re;
   if (item.in && (!ID.test(item.in) || ['section', 'arrow', 'pin'].includes(item.type))) delete item.in; // the section it is in
   if (item.type === 'section' && !(item.w > 0 && item.h > 0)) return null;
+  if (item.type === 'comparison' && !(item.w >= 320 && item.h >= 240)) return null;
   const media = item.type === 'image' || item.type === 'audio';
   if (media ? !ASSET_NAME.test(item.asset) || isSound(item.asset) !== (item.type === 'audio') : item.asset) return null;
   if (item.type === 'link' ? !/^https?:\/\//i.test(item.url) : item.url) return null;
@@ -123,7 +124,8 @@ export class Boards {
 }
 
 export class Board {
-  constructor(id, dir, { name, items = [], settled = [], changes = [], notifications }) {
+  constructor(id, dir, { name, items = [], settled = [], changes = [], notifications, comparisons = [] }) {
+    this.comparisons = new Map(comparisons.map(c => [c.id, c]));
     this.id = id;
     this.dir = dir;
     this.name = name;
@@ -201,6 +203,7 @@ export class Board {
     const put = (raw) => {
       const item = clean({ ...raw, updatedAt: now });
       if (!item) throw new Error('that item is not valid');
+      if (item.type === 'comparison' && !this.comparisons.has(item.id)) throw new Error('Create a comparison first.');
       next.set(item.id, item);
     };
     for (const op of ops) {
@@ -424,7 +427,11 @@ export class Board {
         this.unsaved = false;
         const file = path.join(this.dir, 'board.json');
         await this.#snapshot(file);
-        await fs.writeFile(`${file}.tmp`, JSON.stringify({ name: this.name, items: this.all(), settled: this.settled, changes: this.changes, notifications: this.notifications }, null, 1));
+        // Local undo still has the deleted widget in memory. Only persist widgets
+        // that can be reached again after a restart, including History and Settled.
+        const comparisons = [...this.comparisons.values()].filter(({ id }) => this.items.has(id) ||
+          this.settled.some(t => t.items.some(i => i.id === id)) || this.changes.some(c => Object.hasOwn(c.items, id)));
+        await fs.writeFile(`${file}.tmp`, JSON.stringify({ name: this.name, items: this.all(), settled: this.settled, changes: this.changes, notifications: this.notifications, comparisons }, null, 1));
         await patiently(() => fs.rename(`${file}.tmp`, file));
       }
     })().finally(() => { this.saving = null; });

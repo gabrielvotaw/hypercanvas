@@ -59,7 +59,7 @@ test('idle Desktop stays connected across server reload with pending feedback', 
   const board = await app.boards.create('Test');
   const client = new LocalAgent(board, `http://127.0.0.1:${options.port}/b/${board.id}`);
   let closes = 0, wakes = 0;
-  client.client = { close() { closes++; } };
+  client.client = { sessionId: 'first-session', close() { closes++; } };
   client.shared = true;
   client.wake = async () => { wakes++; return true; };
   client.listen();
@@ -76,10 +76,26 @@ test('idle Desktop stays connected across server reload with pending feedback', 
   assert.equal(sessions.get(board.id), client);
   assert.notEqual(client.board, board);
   assert.equal(client.board, await app.boards.open(board.id));
+  const other = await app.boards.create('Another board');
+  const request = async (id, session) => (await fetch(app.address + '/b/' + id + '/agent/ls', {
+    headers: session ? { 'x-hypercanvas-session': session } : {},
+  })).status;
+  assert.equal(await request(board.id, 'first-session'), 200);
+  assert.equal(await request(other.id, 'first-session'), 403);
+  const origin = app.address;
+  const response = await fetch(origin + '/b/' + other.id + '/codex', {
+    method: 'POST', headers: { origin },
+    body: JSON.stringify({ key: app.startLink.split('/').pop(), action: 'status' }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(sessions.get(other.id).desktopPool, client.desktopPool);
   assert.equal(client.board.notifications.pending, true);
   assert.equal(wakes, 0);
   await client.board.notifications.control('resume');
   assert.equal(wakes, 1);
+  await client.request({ action: 'disconnect' });
+  assert.equal(await request(board.id, 'first-session'), 403);
+  assert.equal(await request(board.id), 200);
   await app.close();
   assert.equal(closes, 1);
   assert.equal(sessions.size, 0);

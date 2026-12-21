@@ -2,6 +2,7 @@ import { arrowPath, ellipse, round, strokePath } from './geometry.js';
 import { replySpot } from './layout.js';
 import { find } from './search.js';
 import { connection } from './connection.js';
+import { comparison } from './compare.js';
 import { corrections, dictate, vocabularyHint } from './dictation.js';
 import { HEAD, PAD, canHold, inside, sectionFor, settle as makeRoom, smallest, tidied } from './sections.js';
 
@@ -248,6 +249,7 @@ const onScreen = new IntersectionObserver((seen) => {
 
 const builtFor = (item) => `${item.type} ${item.asset ?? ''}`;
 function unbuild(id, el) {
+  if (el.classList.contains('comparison')) compare.unmount(el, id);
   const v = el.querySelector('video'); if (v) { onScreen.unobserve(v); v.removeAttribute('src'); v.load(); }
   const a = el.querySelector('audio'); if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
   el.remove(); els.delete(id);
@@ -284,6 +286,7 @@ function build(item) {
   if (item.type === 'audio') buildPlayer(el, item);
   if (item.type === 'section') tag('div', 'words', tag('div', 'label', el)); // the title is the handle
   const words = el.querySelector('.words') ?? tag('div', 'words', el);
+  if (item.type === 'comparison') compare.mount(el, item.id);
   words.dataset.hint = { image: 'Add a caption', audio: 'Add a title', section: 'Name this section', link: '', note: 'Write something', heading: 'Heading' }[item.type];
   if (item.type === 'link') tag('div', 'url', el);
   if (item.type === 'note') { const foot = tag('div', 'foot', el); tag('span', 'by', foot); tag('span', 'waiting', foot).textContent = 'Waiting for agent'; }
@@ -321,7 +324,7 @@ function paint(el, item) {
   el.style.transform = `translate(${item.x}px, ${item.y}px)`;
   el.style.zIndex = stacking.get(item.id) ?? 0;
   if (item.type !== 'heading') el.style.width = `${item.w ?? 240}px`;
-  if (item.type === 'section') el.style.height = `${item.h}px`;
+  if (item.type === 'section' || item.type === 'comparison') el.style.height = `${item.h}px`;
   const words = el.querySelector('.words');
   if (editing !== item.id) {
     const text = item.text || (item.type === 'link' ? hostOf(item.url) : '');
@@ -369,7 +372,7 @@ const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.
 function hush(except) {
   for (const m of layer.querySelectorAll('audio, video')) {
     if (m === except) continue;
-    if (m.tagName === 'AUDIO') m.pause(); else m.muted = true;
+    if (m.tagName === 'AUDIO' || m.closest('.comparison')) m.pause(); else m.muted = true;
   }
 }
 
@@ -532,6 +535,7 @@ function fit(ids = items.keys(), right = 0) {
   setView(wide / 2 - (b.x + b.w / 2) * k, innerHeight / 2 - 10 - (b.y + b.h / 2) * k, k);
 }
 board.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey && !e.metaKey && e.target.closest('.review')) return;
   e.preventDefault();
   const unit = e.deltaMode === 1 ? 18 : 1;
   if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, Math.exp(-Math.max(-60, Math.min(60, e.deltaY * unit)) * .009));
@@ -617,6 +621,7 @@ let space = false;
 const idAt = (e) => e.target.closest?.('[data-id]')?.dataset.id;
 
 board.addEventListener('pointerdown', (e) => {
+  if (!space && tool === 'select' && e.target.closest('.review')) return;
   if (e.target.closest('button')) return; // resolve, delete, badges and players are real buttons
   if (tool === 'select' && !space && e.target.closest('.seek')) return; // the waveform jumps through the sound
   const id = idAt(e);
@@ -745,6 +750,7 @@ board.addEventListener('pointermove', (e) => {
 });
 function resized(g, dx, dy) {
   const b = g.before, f = Math.max(.05, (g.size.w + dx) / g.size.w);
+  if (b.type === 'comparison') return { w: Math.max(320, Math.round(b.w + dx)), h: Math.max(240, Math.round(b.h + dy)) };
   if (b.type === 'section') { // never smaller than what it holds
     const min = smallest(b, [...items.values()].filter((i) => canHold(i) && i.in === b.id).map(boxOf));
     return { w: Math.max(min.w, Math.round(g.size.w + dx)), h: Math.max(min.h, Math.round(g.size.h + dy)) };
@@ -858,7 +864,7 @@ board.addEventListener('dblclick', (e) => {
   if (tool !== 'select') return;
   // Pointer capture makes the board the event's target, so look under the cursor.
   const target = document.elementFromPoint(e.clientX, e.clientY);
-  if (target?.closest('button, .seek')) return; // a quick second click on play or the waveform
+  if (target?.closest('button, .seek, .review')) return; // a quick second click on play or the waveform
   const id = idAt({ target });
   if (!id) { const p = toWorld(e.clientX, e.clientY); return write({ type: 'note', text: '', x: p.x - 14, y: p.y - 14, w: 240 }); }
   if (items.get(id).mark === 'lock') return toast('This is locked in. Unlock it to edit it.');
@@ -1156,6 +1162,7 @@ const cursor = () => (mouse ? toWorld(mouse.x, mouse.y) : middle());
 const typing = () => editing || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
 
 addEventListener('copy', (e) => {
+  if ($('#comparison').open) return;
   if (typing() || !selected.size) return;
   e.preventDefault();
   const list = copySet();
@@ -1170,6 +1177,7 @@ function copySet() {
   return list.map(strip);
 }
 function duplicate(list, at) {
+  if (list.some(i => i.type === 'comparison')) return toast('Create a new comparison to start a separate vote.');
   const ids = new Map(list.map((i) => [i.id, newId()]));
   const solid = list.filter((i) => 'x' in i);
   if (!solid.length) return;
@@ -1186,6 +1194,7 @@ function duplicate(list, at) {
   change(ops);
 }
 addEventListener('paste', (e) => {
+  if ($('#comparison').open) return;
   if (typing()) return;
   const data = e.clipboardData, own = data.getData('application/x-hypercanvas') || data.getData('application/x-tackboard');
   e.preventDefault();
@@ -1197,6 +1206,7 @@ addEventListener('paste', (e) => {
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => {
   e.preventDefault();
+  if ($('#comparison').open) return;
   const at = toWorld(e.clientX, e.clientY);
   if (e.dataTransfer.files.length) return addFiles([...e.dataTransfer.files], at);
   const text = (e.dataTransfer.getData('text/uri-list').split(/\r?\n/).find((l) => l && l[0] !== '#') || e.dataTransfer.getData('text/plain')).trim();
@@ -1206,7 +1216,7 @@ addEventListener('drop', (e) => {
 // ---------------------------------------------------------------- keyboard
 
 addEventListener('keydown', (e) => {
-  if ($('#connection').open) return;
+  if ($('#connection').open || $('#comparison').open || e.target.closest?.('.review')) return;
   if ($('#notifications').matches(':popover-open')) return;
   const cmd = mac ? e.metaKey : e.ctrlKey, key = e.key.toLowerCase();
   if (cmd && key === 'f' && !e.shiftKey && !e.altKey) { e.preventDefault(); stopEditing(); return openSearch(); }
@@ -1263,6 +1273,12 @@ function renderActions() {
   if (one?.type === 'note' && !one.agent) buttons.push([one.open ? 'Stop asking' : 'Ask an agent', () => change([{ op: 'patch', id: one.id, set: { open: one.open ? null : true } }])]);
   if (one?.type === 'link') buttons.push(['Open link', () => open(one.url, '_blank', 'noopener')]);
   const loose = list.filter(canHold);
+  const choices = list.filter(i => ['note', 'heading', 'image', 'audio', 'link'].includes(i.type));
+  if (choices.length > 1) buttons.push(['Compare', async () => {
+    for (let n = 0; queue.length && n < 100; n++) await new Promise(r => setTimeout(r, 50));
+    if (queue.length) return toast('Waiting for your changes to save. Try again in a moment.');
+    compare.setup(choices.map(i => i.id));
+  }]);
   if (loose.length > 1) buttons.push(['Make a section', () => {
     const b = bounds(loose.map((i) => i.id));
     makeSection({ x: b.x - PAD, y: b.y - HEAD, w: b.w + PAD * 2, h: b.h + HEAD + PAD }, loose, b);
@@ -1640,6 +1656,11 @@ nameInput.onkeydown = (e) => {
   if (e.key === 'Enter' || e.key === 'Escape') { closeName(e.key === 'Enter'); board.focus(); }
 };
 
+const compare = comparison(base, recall, remember, hush, () => me, async id => {
+  for (let n = 0; !items.has(id) && n < 30; n++) await new Promise(r => setTimeout(r, 50));
+  showOnBoard([id], true);
+}, toast);
+
 // ---------------------------------------------------------------- start
 
 async function load() {
@@ -1660,6 +1681,8 @@ document.fonts.addEventListener('loadingdone', () => render()); // notes change 
 for (const type of ['pointerdown', 'wheel', 'keydown']) addEventListener(type, () => { autoFit = false; }, { capture: true, passive: true });
 
 const events = new EventSource(`${base}/events?page=${page}`);
+events.addEventListener('comparison', compare.refresh);
+events.addEventListener('open', compare.refresh);
 // Load again on every connection, so nothing that changed in between is missed.
 events.onopen = () => { setConnected(true); load(); connectedAgent.refresh('restore'); };
 events.addEventListener('connection', () => connectedAgent.refresh('status'));

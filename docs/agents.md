@@ -19,6 +19,53 @@ button shows when one last visited. Click it again to connect another agent.
 Select a note and press **Ask an agent** to tag it "Waiting for agent". Those notes are the open marks
 counted in the top left. Click the count to jump through them.
 
+## Comparisons
+
+Use the MCP board tool with command `compare` and a JSON string as its `body`.
+The HTTP equivalent is `curl -s "$BOARD/compare" --data-binary @rounds.json`.
+One request creates one widget and returns its ID and round count.
+
+```json
+{
+  "title": "Which opening works best?",
+  "blind": true,
+  "shuffle": true,
+  "rounds": [
+    {
+      "prompt": "Welcome screen",
+      "options": [
+        { "label": "Short", "text": "Welcome back." },
+        { "label": "Direct", "text": "Pick up where you left off." },
+        { "label": "Question", "text": "Ready to continue?" }
+      ]
+    },
+    {
+      "prompt": "First visit",
+      "options": [
+        { "label": "Short", "text": "Welcome!" },
+        { "label": "Direct", "text": "Start a project." },
+        { "label": "Question", "text": "What would you like to make?" }
+      ]
+    }
+  ]
+}
+```
+
+Send 1–200 rounds with 2–12 options each, up to 5 MB of comparison content.
+Use a consistent, unique label for each candidate across rounds. Missing labels
+default to the original position before shuffling. Prompts stay visible during
+blind voting. Set either `blind` or `shuffle` to false to disable it.
+
+Options accept `text`, `url`, `source` (an existing item ID), or `asset` (an uploaded
+filename). For new media, use command `upload` with a base64 body or
+`curl -s "$BOARD/upload" --data-binary @take.wav` and use the returned `asset`.
+Uploads add no canvas items. With media, `text` is an optional caption.
+
+Read `results/ID` for progress during voting and full results after reveal.
+Use `results/ID?summary=1` for totals or `results/ID?round=3` for a single round.
+Each ballot contains optional feedback and zero-based picks into that round's
+displayed options. Empty picks mean rejection and multiple picks mean a tie.
+
 ## Handoffs and threads
 
 For a handoff, get the section ID from `ls` and run `curl -s "$BOARD/section/ID"`. It reads the section

@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +36,11 @@ export async function windowsCli(path, locate = desktopLocation, exists = async 
   throw Error(unavailable);
 }
 
-export function codex(url, onEvent = () => {}, shared = false) {
+export function codex(url, onEvent = () => {}, shared = false, pool, thread) {
   let client, closed = false;
+  const sessionId = shared ? randomUUID() : undefined;
   return {
+    sessionId,
     async init() {
       const command = process.platform === 'win32' ? await windowsCli(process.env.PATH || '') : ['codex'];
       if (closed) throw Error(disconnected);
@@ -47,17 +50,25 @@ export function codex(url, onEvent = () => {}, shared = false) {
         const root = await desktopLocation();
         if (!root) throw Error('Install Codex Desktop for Windows to use shared mode.');
         const { sharedServer } = await import('./shared-codex.js');
-        child = await sharedServer(exe, args, env, win32.join(root, 'app', 'ChatGPT.exe'));
+        child = await sharedServer(pool, thread, exe, args, env, win32.join(root, 'app', 'ChatGPT.exe'));
       } else child = spawn(exe, args, { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
       if (closed) { child.kill(); throw Error(disconnected); }
       client = protocol(child, onEvent);
       await client.init();
     },
-    rpc(method, params) {
+    async rpc(method, params) {
       if (shared && method === 'thread/resume') {
+        if (params.threadId !== thread) throw Error('Unexpected thread');
+        // A resume of an already loaded chat can retain its prior MCP configuration.
+        let cursor;
+        do {
+          const page = await client.rpc('thread/loaded/list', { cursor });
+          if (page.data.includes(thread)) throw Object.assign(Error('Already loaded'), { code: 'LOADED' });
+          cursor = page.nextCursor;
+        } while (cursor);
         // Scope the board tool to the paired chat, not other Desktop chats.
         params = { ...params, config: { ...params.config, mcp_servers: { hypercanvas: {
-          command: process.execPath, args: [mcp], env: { HYPERCANVAS_AGENT: url + '/agent' },
+          command: process.execPath, args: [mcp], env: { HYPERCANVAS_AGENT: url + '/agent', HYPERCANVAS_SESSION: sessionId },
           tools: { board: { approval_mode: 'approve' } },
         } } } };
       }
@@ -79,7 +90,8 @@ function launchOptions([exe, ...prefix], url) {
     }
   }
   const env = { ...process.env };
-  for (const key of ['HYPERCANVAS_KEY', 'HYPERCANVAS_WAKE', 'TACKBOARD_KEY', 'TACKBOARD_WAKE', 'CODEX_THREAD_ID', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE']) delete env[key];
+  for (const key of ['HYPERCANVAS_KEY', 'HYPERCANVAS_WAKE', 'HYPERCANVAS_SESSION', 'HYPERCANVAS_AGENT',
+    'TACKBOARD_KEY', 'TACKBOARD_WAKE', 'CODEX_THREAD_ID', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE']) delete env[key];
   // An independent app server cannot use its parent Desktop's process-bound runtime.
   for (const key of ['CODEX_APP_RUNTIME_CLI_PATH', 'CODEX_WINDOWS_REGISTERED_CORE', 'CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY',
     'CODEX_APP_TOOLS_PIPE_PATH', 'CODEX_MCP_PARENT_BINDING', 'CODEX_MCP_PARENT_PID']) delete env[key];

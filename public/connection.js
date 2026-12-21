@@ -34,7 +34,7 @@ export function connection(button, base, recall, showAgents, copy) {
     $('.paired p').textContent = access(pairing.cwd, pairing.edit);
     $('.retry').hidden = !['error', 'waiting'].includes(state);
     $('.share-chat').hidden = !status.desktop || status.shared || !pairing.thread || !['connected', 'waiting'].includes(state);
-    notice(message || (status.shared ? 'Keep hypercanvas running and use the shared window for this conversation. Quit that window to return to automatic handoff.'
+    notice(message || (status.shared ? 'Switch chats in the shared Codex sidebar. Quitting that window returns all shared boards to automatic handoff.'
       : state === 'connected' && !pairing.thread && status.desktop ? 'After the first board reply, you can open this chat in a shared Codex window.' : ''));
   }
   async function request(action, params) {
@@ -81,7 +81,7 @@ export function connection(button, base, recall, showAgents, copy) {
     ++revision;
     for (const el of dialog.querySelectorAll('button:not(.close), input, select')) el.disabled = true;
     notice(action === 'projects' ? 'Finding Codex conversations…' : action === 'disconnect' ? 'Disconnecting…'
-      : action === 'share' ? 'Opening a separate Codex window…' : 'Connecting to Codex…');
+      : action === 'share' ? 'Opening this chat in the shared Codex window…' : 'Connecting to Codex…');
     try {
       const result = await request(action, params);
       if (action === 'projects') {
@@ -116,8 +116,8 @@ export function connection(button, base, recall, showAgents, copy) {
     run('connect', { cwd: currentFolder(), thread: chat.value, edit: edit.checked });
   };
   $('.disconnect').onclick = () => {
-    if (status.shared && !confirm('Disconnecting ends the shared server. Save your work and quit the shared Codex window first. Disconnect now?')) return;
-    if (status.shared || status.state !== 'working' || confirm('Disconnect and interrupt the current Codex turn?')) run('disconnect');
+    if (status.shared && !confirm('Disconnect this board from Codex? Other shared boards stay connected. Disconnecting the last board ends the shared server.')) return;
+    if (status.state !== 'working' || confirm('Disconnect during the current Codex turn?')) run('disconnect');
   };
   $('.retry').onclick = () => run('retry');
   $('.share').onclick = () => run('share');

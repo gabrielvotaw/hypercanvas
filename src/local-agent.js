@@ -56,6 +56,7 @@ export class LocalAgent {
     this.url = url;
     this.start = start;
     this.desktop = desktop;
+    this.desktopPool = {};
     this.file = join(board.dir, 'local-codex.json');
     this.state = 'offline';
     this.writes = Promise.resolve();
@@ -208,7 +209,7 @@ export class LocalAgent {
     this.set(shared ? 'opening' : 'connecting');
     const client = this.start(this.url, (method, params) => {
       if (this.client === client) this.event(method, params);
-    }, shared);
+    }, shared, this.desktopPool, thread);
     this.client = client;
     try {
       await client.init();
@@ -247,7 +248,9 @@ export class LocalAgent {
         if (e.message === profileError) this.fail(profileError);
         else if (shared) {
           this.release();
-          const message = occupied.test(e.message) ? 'Close this conversation in the original Codex app, then open the shared window again.'
+          const message = e.code === 'PAIRED' ? 'Another board already uses this conversation. Choose a different chat.'
+            : e.code === 'LOADED' ? 'This chat is already loaded in the shared window. Close that chat there, then retry from this board.'
+            : occupied.test(e.message) ? 'Close this conversation in the original Codex app, then open the shared window again.'
             : e.code === 'ERR_MODULE_NOT_FOUND' ? 'Run npm install in the hypercanvas folder to enable shared windows.'
             : 'Could not start shared mode. Check your Windows Codex Desktop installation.';
           this.set('connected', message);
@@ -300,7 +303,8 @@ export class LocalAgent {
 
   event(method, params) {
     if (method === 'closed') return this.fail(params);
-    if (method === 'mcpServer/startupStatus/updated' && params.name === 'hypercanvas' && params.status === 'failed')
+    if (method === 'mcpServer/startupStatus/updated' && params.name === 'hypercanvas' && params.status === 'failed'
+        && (!params.threadId || params.threadId === (this.id ?? this.pairing?.thread)))
       return this.fail('The hypercanvas tool did not start. Check your Codex CLI installation.');
     if (!this.id || params?.threadId !== this.id) return;
     if (method === 'turn/started' && (this.shared || this.state === 'opening') && !this.boardTurn) this.set('working');

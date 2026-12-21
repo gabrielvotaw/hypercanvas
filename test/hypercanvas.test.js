@@ -34,6 +34,158 @@ async function site(t, options = {}) {
   return { app, data, key, post, id, base, agent: text, board: await app.boards.open(id) };
 }
 
+function comparisonClient({ app, base }, voter) {
+  return async (input, status = 200) => {
+    const read = typeof input === 'string';
+    const res = await fetch(app.address + base + '/comparison' + (read ? '?id=' + input : ''), {
+      headers: { 'X-Voter': voter.repeat(32) }, method: read ? 'GET' : 'POST', body: read ? undefined : JSON.stringify(input),
+    });
+    const data = await res.json();
+    assert.equal(res.status, status, JSON.stringify(data));
+    return data;
+  };
+}
+
+test('blind widgets keep separate votes, geometry, feedback and progress through restart and restore', async t => {
+  const info = await site(t);
+  const { board, data, agent } = info;
+  const a = comparisonClient(info, 'a'), b = comparisonClient(info, 'b');
+  const { asset } = await board.addAsset(WAV);
+  await board.apply([note('first', 'Hello', { by: 'Sam', mark: 'lock' }),
+    note('second', 'Secret caption', { type: 'audio', asset, by: 'Alex' })]);
+  const start = { action: 'start', title: 'Which take?', ids: ['first', 'second'], shuffle: false, passes: 2 };
+  const { id } = await a(start);
+  const other = await b({ ...start, blind: false });
+  assert.equal((await b(other.id)).options[1].by, 'Alex');
+  assert.deepEqual((await a(id)).options, [{ text: 'Hello' }, { asset }]);
+  const first = { id, round: 0 };
+  await a({ ...first, action: 'next' }, 400);
+  await a({ ...first, action: 'save' }, 400);
+  await a({ ...first, action: 'vote', picks: [2] }, 400);
+  await a({ ...first, action: 'vote', picks: [1] });
+  await a({ ...first, action: 'vote', picks: [0], feedback: 'Clearer' });
+  assert.equal((await b(id)).mine, undefined);
+  await b({ ...first, action: 'vote', picks: [0, 1] });
+  assert.equal((await a(id)).count, 2);
+  assert.equal((await a(other.id)).count, 0);
+  await board.apply([{ op: 'patch', id, set: { x: 999, w: 800, h: 600 } }]);
+  const restored = await new Boards(data).open(board.id);
+  assert.equal(restored.items.get(id).w, 800);
+  assert.deepEqual(restored.comparisons.get(id), JSON.parse(JSON.stringify(board.comparisons.get(id))));
+  await a({ ...first, action: 'next' });
+  await b({ ...first, action: 'vote', picks: [0] }, 409);
+  const settled = await board.settle([id], 'Sam');
+  await a(id, 404);
+  await board.restore(settled.id);
+  assert.equal((await b(id)).round, 1);
+  await b({ id, round: 1, action: 'vote', picks: [] });
+  await b({ id, round: 1, action: 'next' });
+  const result = await a(id);
+  assert.equal(result.outcome, 'Winner · #1');
+  assert.deepEqual(result.rows.map(r => r.points), [0.75, 0.25]);
+  assert.equal(result.rounds[0].options[1].text, 'Secret caption');
+  assert.equal(result.rows[0].rejected, 1);
+  assert.equal(result.rounds[0].ballots[0].feedback, 'Clearer');
+  const save = { id, round: 2, action: 'save', by: 'Kim' };
+  const [{ saved }, again] = await Promise.all([a(save), b(save)]);
+  assert.equal(saved, again.saved);
+  assert.equal(board.all().length, 5);
+  assert.match(await agent('/show/' + saved), /Which take\?[\s\S]*Winner · #1[\s\S]*\[first\][\s\S]*\[second\]/);
+});
+
+test('reviewing a blind round revises only my ballot without advancing other voters', async t => {
+  const info = await site(t);
+  const a = comparisonClient(info, 'a'), b = comparisonClient(info, 'b'), late = comparisonClient(info, 'c');
+  await info.board.apply([note('left', 'One'), note('right', 'Two')]);
+  const { id } = await a({ action: 'start', ids: ['left', 'right'], passes: 2 });
+  const first = await a(id);
+  const round = { id, round: 0 };
+  await a(id + '&round=1', 400);
+  await a({ ...round, action: 'vote', picks: [0], feedback: 'Original' });
+  await b({ ...round, action: 'vote', picks: [1], feedback: 'Other' });
+  await a({ ...round, action: 'next' });
+  const previous = await a(id + '&round=0');
+  assert.deepEqual(previous.options, first.options);
+  assert.equal(previous.mine.feedback, 'Original');
+  assert.doesNotMatch(JSON.stringify(previous), /Other|voters|ballots|label/);
+  const edit = { ...round, action: 'revise', picks: [1], feedback: 'Better' };
+  await late(edit, 400);
+  await a(edit);
+  assert.equal((await b(id)).round, 1);
+  assert.equal((await b(id + '&round=0')).mine.feedback, 'Other');
+  assert.equal((await a(id + '&round=0')).count, 2);
+  const { viewComparison } = await import('../src/comparison.js');
+  const restored = await new Boards(info.data).open(info.id);
+  assert.equal(viewComparison(restored, id, 'a'.repeat(32), 0).mine.feedback, 'Better');
+  await b({ id, round: 1, action: 'vote', picks: [] });
+  await b({ id, round: 1, action: 'next' });
+  await a(edit, 409);
+  const result = await a(id);
+  assert.equal(result.rows[0].wins, 2);
+  assert.equal(result.rounds[0].options[1].wins, 2);
+  assert.doesNotMatch(JSON.stringify(result), /Original|voters/);
+});
+
+test('pairwise widgets cover every pair, snapshot entries, distinguish ties and rejection', async t => {
+  const info = await site(t), client = comparisonClient(info, 'c');
+  const ids = ['red1', 'blue', 'green'];
+  await info.board.apply(ids.map(id => note(id, id, { by: 'Sam' })));
+  await client({ action: 'start', ids: ['red1', 'red1'] }, 400);
+  await client({ action: 'start', ids: ['red1', 'gone'] }, 400);
+  for (const picks of [[0, 1], []]) {
+    const { id, rounds } = await client({ action: 'start', ids, pairwise: true });
+    assert.equal(rounds, 3);
+    if (picks.length) await info.board.apply([{ op: 'patch', id: 'red1', set: { text: 'edited' } }]);
+    for (let round = 0; round < rounds; round++) {
+      await client({ id, round, action: 'vote', picks });
+      await client({ id, round, action: 'next' });
+    }
+    const result = await client(id);
+    assert.equal(new Set(result.rounds.map(r => r.options.map(o => o.source).sort().join())).size, 3);
+    assert.equal(result.outcome, picks.length ? 'Tie · #1, #2, #3' : 'All rejected');
+    if (picks.length) assert.doesNotMatch(JSON.stringify(result), /edited/);
+  }
+});
+
+test('MCP creates 27 three-way rounds in one widget and reads revealed results', async t => {
+  const info = await site(t);
+  const { spawn } = await import('node:child_process');
+  const { createInterface } = await import('node:readline');
+  const child = spawn(process.execPath, ['src/codex-mcp.js'], { windowsHide: true, env: {
+    ...process.env, HYPERCANVAS_AGENT: info.app.address + info.base + '/agent', HYPERCANVAS_SESSION: '',
+  } });
+  t.after(() => child.kill());
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  async function call(command, body) {
+    child.stdin.write(JSON.stringify({ id: 1, method: 'tools/call', params: { name: 'board', arguments: { command, body } } }) + '\n');
+    const { result } = JSON.parse((await lines.next()).value);
+    assert.equal(result.isError, false, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+  const { asset } = await call('upload', PNG.toString('base64'));
+  const rounds = Array.from({ length: 27 }, (_, i) => ({
+    prompt: 'Choose draft ' + i, options: [{ label: 'Aster', text: 'First' }, { label: 'Rose', asset }, { label: 'Lily', text: 'Third' }],
+  }));
+  const { id } = await call('compare', JSON.stringify({ title: 'Models', rounds, shuffle: false }));
+  assert.equal(info.board.all().length, 1);
+  assert.equal(info.board.items.get(id).type, 'comparison');
+  assert.equal(info.board.history().changes[0].who, 'Codex');
+  const client = comparisonClient(info, 'b');
+  assert.doesNotMatch(JSON.stringify(await call('results/' + id)), /Aster|Rose|Lily/);
+  for (let round = 0; round < 27; round++) {
+    await client({ id, round, action: 'vote', picks: [0, 2], feedback: 'Good' });
+    await client({ id, round, action: 'next' });
+  }
+  const result = await call('results/' + id);
+  assert.equal(result.outcome, 'Tie · Aster, Lily');
+  assert.equal(result.rows[0].points, 13.5);
+  assert.equal(result.rounds[26].ballots[0].feedback, 'Good');
+  assert.equal((await call('results/' + id + '?summary=1')).rounds, undefined);
+  assert.equal((await call('results/' + id + '?round=27')).prompt, 'Choose draft 26');
+  assert.match(await info.agent('/ls'), /27\/27 completed/);
+  assert.equal(info.board.all().length, 1);
+});
+
 test('boards survive a restart', async () => {
   const dir = await folder();
   const board = await new Boards(dir).create('  My   board ');

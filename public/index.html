@@ -44,6 +44,10 @@
   <button id="copy-link">Copy link</button>
 </div>
 
+<dialog id="comparison" aria-labelledby="comparison-title">
+  <header><h2 id="comparison-title"></h2><button aria-label="Close comparison" class="close">×</button></header>
+  <div class="session"></div>
+</dialog>
 <dialog id="connection" aria-labelledby="connection-title">
   <header><h2 id="connection-title">Connect an agent</h2><button type="button" class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></header>
   <div class="options">
@@ -62,7 +66,7 @@
     <strong></strong><small></small><p></p>
     <div class="share-chat" hidden>
       <button class="share primary">Open shared Codex window</button>
-      <small>Experimental · Use this chat in Desktop and on the board at the same time. Close the chat in the original window first.</small>
+      <small>Experimental · All shared boards use one Codex window. Choose a different chat for each board and close it in the original window first.</small>
     </div>
     <footer><button class="disconnect">Disconnect</button><button class="retry primary" hidden>Retry</button></footer>
   </div>

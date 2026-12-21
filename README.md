@@ -34,11 +34,26 @@ can reach that link can view and edit the board. Keep the start link to yourself
 
 Only connect Codex to a trusted board. Anyone who can edit it can trigger work on your account.
 
+## Compare options
+
+Select two or more items and choose **Compare**. Hide labels, shuffle the options
+and vote across rounds in a single widget. [Agents can set up the rounds](docs/agents.md#comparisons)
+and read the results after you reveal them.
+
+![Blind vote on three trail cards with different ways to show elevation gain.](docs/comparison.png)
+
+<details>
+<summary>See the results after three rounds</summary>
+
+![The badge design wins with 2.25 points. The selected card and a locked decision appear beside the results.](docs/results.png)
+
+</details>
+
 ## Guides
 
 | Guide | What’s inside |
 |---|---|
-| [Using the board](docs/board.md) | Shortcuts, sections, locks, dictation and history |
+| [Using the board](docs/board.md) | Shortcuts, comparisons, sections, locks, dictation and history |
 | [Working with agents](docs/agents.md) | Manual setup, handoffs, pausing feedback and wake events |
 | [Local Codex](docs/codex.md) | Project permissions, Git access and shared Desktop sessions |
 | [Running hypercanvas](docs/running.md) | Launchers, hosting, backups, development and tests |

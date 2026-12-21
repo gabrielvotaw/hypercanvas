@@ -70,9 +70,16 @@ conversation, wait for its first board reply.
 3. Use that window for this chat. Both clients use the same conversation and history.
    Feedback arriving during a Desktop turn waits until the turn finishes.
 
-Keep hypercanvas running. Quit the shared Desktop instance before stopping hypercanvas or
-disconnecting. Quitting that instance returns the paired board to automatic handoff.
-Reopen shared mode manually after restarting hypercanvas.
+To add another board, connect it to a **different conversation** and choose
+**Open shared Codex window** on that board too. Open the chat from the board
+first so hypercanvas can attach the right board tool. Switch conversations in
+the shared window's sidebar. Each board keeps its own project permissions and
+feedback queue. You can work in one chat while another handles feedback.
+
+Disconnecting one board leaves the others connected. Disconnecting the last
+board ends the shared server. Quit the shared window to return all its boards
+to automatic handoff. Keep hypercanvas running while the window is open.
+After a full server restart, reopen shared mode for each board.
 
 This opens a separate Desktop profile, so preferences and Desktop-specific tools may differ.
 The connection uses the installed Windows app's experimental WebSocket support and may
