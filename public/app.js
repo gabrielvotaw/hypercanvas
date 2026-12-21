@@ -995,7 +995,7 @@ const micLabel = tag('span', '', mic);
 const interim = tag('div', 'interim');
 micLabel.textContent = 'Dictate';
 micLabel.setAttribute('aria-live', 'polite');
-const micHint = 'Dictate with Whisper on this device (up to 2 minutes).';
+const micHint = 'Dictate on this device (up to 2 minutes).';
 mic.title = micHint;
 mic.setAttribute('aria-label', 'Dictate');
 let speech = null;
@@ -1073,12 +1073,12 @@ mic.onclick = async () => {
     return toast('This browser can’t run local dictation.' + fallback);
   }
   if (!recall('whisper-v2')) {
-    if (!confirm('Download Whisper Base and speech detection (about 104 MB) for live dictation? The microphone will start when ready. Audio stays in this browser. Only the text is saved.')) return;
+    if (!confirm('Download on-device dictation (about 104 MB)? The microphone will start when ready. Audio stays in this browser. Only the text is saved.')) return;
     remember('whisper-v2', 'yes');
   }
   const controller = new AbortController();
   const session = speech = { controller, signal: controller.signal, capturing: true };
-  const labels = { loading: 'Loading Whisper…', starting: 'Starting microphone…', listening: 'Listening · Stop', decoding: 'Transcribing…' };
+  const labels = { loading: 'Loading dictation…', starting: 'Starting microphone…', listening: 'Listening · Stop', decoding: 'Transcribing…' };
   function status(phase) {
     session.phase = phase;
     session.capturing = phase !== 'decoding';
@@ -1107,7 +1107,7 @@ mic.onclick = async () => {
     if (speech === session && !heard) toast('No speech detected. Try dictating again.');
   } catch (error) {
     if (speech !== session) return;
-    const failure = session.phase === 'loading' ? 'Could not load Whisper. Check the hypercanvas server and connection.'
+    const failure = session.phase === 'loading' ? 'Could not load dictation. Check the hypercanvas server and connection.'
       : session.phase === 'decoding' ? 'Couldn’t transcribe this audio.'
       : error.name === 'NotAllowedError' ? 'Allow microphone access for this site to dictate.'
       : 'Couldn’t capture audio.';
