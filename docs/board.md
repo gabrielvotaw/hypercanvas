@@ -76,7 +76,9 @@ inserts the phrase into the note. **Stop** finishes the last phrase. Leaving the
 the inserted text and cancels unfinished speech. Each session lasts up to two minutes.
 
 Whisper automatically uses the board title, section names, nearby notes and recurring names
-as spelling hints. If it gets a name wrong, edit the text as usual. Short corrections get
+as spelling hints. If speech recognition splits a mixed-case name into two words,
+the editor can rejoin them using the spelling on the board. If it gets a name wrong,
+edit the text as usual. Short corrections get
 extra weight in this tab while the corrected words are on the board. These hints stay in the
 browser. Dictation uses up to four CPU threads where supported and falls back to one when
 shared memory is unavailable.

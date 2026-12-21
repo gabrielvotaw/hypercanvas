@@ -57,7 +57,7 @@ self.onmessage = async ({ data }) => {
     const language = navigator.language.split('-')[0].toLowerCase();
     const lang = model.generation_config.lang_to_id?.[`<|${language}|>`] ? language : 'en';
     // Whisper treats text before startoftranscript as context. Keep it out of
-    // the returned words and never rewrite ordinary phrases after decoding.
+    // the returned words. The editor handles split names using board hints.
     const encode = text => tokenizer.encode(text, { add_special_tokens: false });
     const prefix = vocabulary ? encode(`<|startofprev|> ${vocabulary}.`).slice(0, 48) : [];
     const ids = prefix.concat(encode(`<|startoftranscript|><|${lang}|><|transcribe|><|notimestamps|>`));

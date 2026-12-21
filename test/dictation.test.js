@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { serve } from '../src/server.js';
 import { speechFiles } from '../src/speech.js';
-import { cleanTranscript, corrections, dictate, hasEnergy, phrases, speechRange, vocabularyHint } from '../public/dictation.js';
+import { cleanTranscript, corrections, dictate, hasEnergy, phrases, restoreNames, speechRange, vocabularyHint } from '../public/dictation.js';
 
 test('only the speech worker can compile WebAssembly and no audio upload route exists', async t => {
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'speech-'));
@@ -79,6 +79,24 @@ test('dictation extracts names from the title, section, nearby notes and repeate
   const hint = vocabularyHint('Orchid | New ideas', items, note);
   assert.deepEqual(hint.split(', ').sort(), ['Acme', 'Orchid', 'Orion', 'Élodie']);
   assert.doesNotMatch(vocabularyHint('<|endoftext|>', [], note), /[<>|]/);
+});
+
+test('split compound names survive a crowded hint list and recover their board spelling', () => {
+  const repeated = 'Review Work Items Notes Ideas Stories Comments Changes Testing';
+  const items = [repeated, repeated, repeated, 'Publish to GitHub and BitBucket'].map(text => ({ text, x: 0, y: 0 }));
+  const hint = vocabularyHint('Design', items, { id: 'draft', x: 0, y: 0 });
+  assert.equal(hint.split(', ').length, 8);
+  assert.equal(restoreNames('Push to get hub, then bit bucket.', hint), 'Push to GitHub, then BitBucket.');
+  assert.equal(restoreNames('Open git hub and git hub!', hint), 'Open GitHub and GitHub!');
+});
+
+test('split name recovery respects boundaries, ambiguity and missing context', () => {
+  assert.equal(restoreNames('get hub', ''), 'get hub');
+  assert.equal(restoreNames('get hub', 'GitHub, GotHub'), 'get hub');
+  assert.equal(restoreNames('get hub', 'GitHub, GetHub'), 'GetHub');
+  assert.equal(restoreNames('red river', 'Red, River'), 'red river');
+  const literal = 'forget hub, get hubs, get. Hub, get\nhub, get hut, get hub.com, https://git hub';
+  assert.equal(restoreNames(literal, 'GitHub'), literal);
 });
 
 test('short dictation corrections prioritize spellings only while present on this board', () => {

@@ -50,6 +50,9 @@ export function corrections(before, after, dictated) {
   return replacement.filter(word => word.length >= 2 && word.length <= 32);
 }
 
+// A change of case inside a name gives us a reliable word boundary.
+const compound = /^([A-Za-z][a-z]{2,})([A-Z][a-z]{2,})$/;
+
 export function vocabularyHint(title, items, note, corrected = []) {
   const terms = new Map();
   function scan(text, weight, heading = false) {
@@ -83,7 +86,39 @@ export function vocabularyHint(title, items, note, corrected = []) {
   const ranked = [...terms.values()];
   for (const term of ranked) term.score += Math.min(20, (term.count - 1) * 10);
   ranked.sort((a, b) => b.score - a.score);
-  return ranked.filter(t => t.score >= 6).slice(0, 8).map(t => t.word).join(', ').slice(0, 160);
+  const eligible = ranked.filter(t => t.score >= 6).map(t => t.word);
+  // Leave room for distinctive names even on boards full of repeated headings.
+  const names = eligible.filter(word => compound.test(word)).slice(0, 2);
+  const learned = eligible.filter(word => corrected.includes(word));
+  return [...new Set([...learned, ...names, ...eligible])].slice(0, 8).join(', ').slice(0, 160);
+}
+
+// Join split names only at a known boundary. Allow a single vowel change in
+// the first half if the second half matches exactly and the name is unique.
+export function restoreNames(text, vocabulary = '') {
+  const names = vocabulary.split(', ').map(word => word.match(compound)).filter(Boolean);
+  if (!names.length) return text;
+  const parts = [...text.matchAll(/[\p{L}\p{M}\p{N}_@/.-]+/gu)];
+  let result = '', cursor = 0;
+  for (let i = 1; i < parts.length; i++) {
+    const left = parts[i - 1], right = parts[i];
+    if (!/^[ \t]+$/.test(text.slice(left.index + left[0].length, right.index))) continue;
+    const first = left[0].toLowerCase(), second = right[0].replace(/\.+$/, '').toLowerCase();
+    const candidates = names.filter(m => m[2].toLowerCase() === second);
+    const exact = candidates.filter(m => m[1].toLowerCase() === first);
+    const matches = exact.length ? exact : candidates.filter(m => {
+      const expected = m[1].toLowerCase();
+      if (first.length !== expected.length) return false;
+      const j = [...first].findIndex((c, k) => c !== expected[k]);
+      return j > 0 && /[aeiou]/.test(first[j]) && /[aeiou]/.test(expected[j])
+        && first.slice(j + 1) === expected.slice(j + 1);
+    });
+    if (matches.length !== 1) continue;
+    result += text.slice(cursor, left.index) + matches[0][0];
+    cursor = right.index + second.length;
+    i++;
+  }
+  return result + text.slice(cursor);
 }
 
 export function hasEnergy(samples) {
@@ -204,7 +239,9 @@ async function record(stream, session, status, preview, commit) {
     const source = context.createMediaStreamSource(stream);
     return await new Promise((resolve, reject) => {
       let heard = false;
-      const chunks = phrases(samples => run({ samples, vocabulary: session.vocabulary }, signal), preview, text => {
+      const chunks = phrases(async samples => restoreNames(
+        await run({ samples, vocabulary: session.vocabulary }, signal), session.vocabulary
+      ), preview, text => {
         heard = true;
         commit(text);
       }, reject);
