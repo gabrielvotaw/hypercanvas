@@ -225,12 +225,11 @@ export function comparison(base, recall, remember, hush, name, onSave, toast) {
     heading.id = 'comparison-title-' + id;
     large.setAttribute('aria-labelledby', heading.id);
     button(header, 'Close', () => large.close());
-    // Reuse the live controls so drafts, selected options and incoming votes stay in sync.
+    // Move the existing nodes synchronously so drafts and playback survive. Chromium's
+    // moveBefore can leave native media controls blank after a dialog transition.
     function moveControls(target, before) {
-      for (const node of [progress, root]) {
-        if (target.moveBefore) target.moveBefore(node, before);
-        else target.insertBefore(node, before);
-      }
+      target.insertBefore(progress, before);
+      target.insertBefore(root, before);
     }
     function showLarge() {
       heading.textContent = parent.querySelector('.words').textContent;
